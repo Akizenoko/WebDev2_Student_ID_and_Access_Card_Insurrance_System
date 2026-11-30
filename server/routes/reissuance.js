@@ -1,6 +1,7 @@
 import express from 'express';
 import pool from '../db/pool.js';
 import { requireRole } from '../middleware/auth.js';
+import { retireCardCredential } from '../services/cardRetirement.js';
 
 const router = express.Router();
 
@@ -36,7 +37,11 @@ router.get('/', async (req, res) => {
         LEFT JOIN uploaded_files uf    ON uf.id = rr.payment_file_id
         LEFT JOIN uploaded_files pf    ON pf.id = rr.proof_file_id
         LEFT JOIN users verifier       ON verifier.id = rr.verified_by
-       ${req.user.role === 'student' ? 'WHERE a.student_id = $1' : ''}
+       ${req.user.role === 'student'
+        ? 'WHERE a.student_id = $1'
+        : (req.query.all === '1'
+          ? 'WHERE TRUE'
+          : "WHERE (rr.verification_status IS NULL OR rr.verification_status = 'pending')")}
        ORDER BY rr.created_at DESC`,
       req.user.role === 'student' ? [req.user.profileId] : []
     );
@@ -315,16 +320,10 @@ router.patch('/:id/verify', requireRole('admin', 'validator'), async (req, res) 
       WHERE id = $1 RETURNING *`, [id, decision, req.user.id, remarks?.trim() || null]);
 
     if (decision === 'verified' && report.original_card_id) {
-      const before = await client.query('SELECT id, status, access_status FROM cards WHERE id = $1', [report.original_card_id]);
-      if (before.rows.length && before.rows[0].access_status !== 'revoked') {
-        await client.query("UPDATE cards SET access_status = 'revoked' WHERE id = $1", [report.original_card_id]);
-        await client.query(`
-          INSERT INTO card_status_history
-            (card_id, from_status, to_status, from_access_status, to_access_status, changed_by, reason)
-          VALUES ($1, NULL, NULL, $2, 'revoked', $3, $4)`,
-          [report.original_card_id, before.rows[0].access_status, req.user.id,
-            `Lost-ID report verified${remarks ? `: ${remarks.trim()}` : ''}`]);
-      }
+      // Verified loss/damage makes the old card worthless and frees its RFID
+      // UID so staff can issue it on the replacement card.
+      await retireCardCredential(client, report.original_card_id, req.user.id,
+        `${report.reason || 'Loss/damage'} report verified${remarks ? `: ${remarks.trim()}` : ''}`);
     }
     await client.query(`INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
       VALUES ($1, 'loss_report_verified', 'reissuance', $2, $3::jsonb)`,

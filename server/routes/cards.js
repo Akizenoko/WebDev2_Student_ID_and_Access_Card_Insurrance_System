@@ -1,6 +1,7 @@
 import express from 'express';
 import pool from '../db/pool.js';
 import { requireRole } from '../middleware/auth.js';
+import { retireCardCredential, TERMINAL_CARD_STATUSES } from '../services/cardRetirement.js';
 
 const router = express.Router();
 
@@ -264,9 +265,17 @@ router.patch('/:id/status', requireRole('admin', 'validator'), async (req, res) 
   }
   const before = await pool.query('SELECT id, status, access_status FROM cards WHERE id = $1', [cardId]);
   if (!before.rows.length) return res.status(404).json({ message: 'Card not found' });
-  const after = await pool.query('UPDATE cards SET status = $1 WHERE id = $2 RETURNING id, status, access_status', [status, cardId]);
-  await logCardChange(cardId, req.user.id, before.rows[0], after.rows[0], reason);
-  res.json(after.rows[0]);
+  await pool.query('UPDATE cards SET status = $1 WHERE id = $2', [status, cardId]);
+  let retired = null;
+  if (TERMINAL_CARD_STATUSES.includes(status)) {
+    retired = await retireCardCredential(pool, cardId, req.user.id, `Marked ${status}`, { log: false });
+  }
+  const note = retired?.released
+    ? `${reason || ''} RFID UID ${retired.retired_uid} released for reassignment.`.trim()
+    : reason;
+  const final = await pool.query('SELECT id, status, access_status FROM cards WHERE id = $1', [cardId]);
+  await logCardChange(cardId, req.user.id, before.rows[0], final.rows[0], note);
+  res.json(final.rows[0]);
 });
 
 // GET /api/cards/:id/history

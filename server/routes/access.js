@@ -11,19 +11,30 @@ function today() {
 // POST /api/access/check — simulated card scan used for the prototype.
 router.post('/check', requireRole('admin', 'validator'), async (req, res) => {
   const rfidUid = typeof req.body.rfid_uid === 'string' ? req.body.rfid_uid.trim().toUpperCase() : '';
+  const credentialRef = typeof req.body.credential_ref === 'string' ? req.body.credential_ref.trim().toUpperCase() : '';
   const facilityCode = typeof req.body.facility_code === 'string' ? req.body.facility_code.trim().toUpperCase() : '';
   const facilityId = Number(req.body.facility_id);
 
-  if (!rfidUid || (!facilityCode && !Number.isInteger(facilityId))) {
-    return res.status(400).json({ message: 'A card tap and a facility are required' });
+  if ((!rfidUid && !credentialRef) || (!facilityCode && !Number.isInteger(facilityId))) {
+    return res.status(400).json({ message: 'A card tap, credential reference, and a facility are required' });
   }
 
   try {
-    const cardResult = await pool.query(`SELECT c.*, sp.first_name, sp.last_name, sp.student_number
+    const cardResult = await pool.query(`
+      SELECT c.*, sp.first_name, sp.last_name, sp.student_number
       FROM cards c JOIN student_profiles sp ON sp.id = c.student_id
-      WHERE c.rfid_uid = $1`, [rfidUid]);
+      WHERE c.rfid_uid = $1 OR ($2 <> '' AND c.credential_ref = $2)
+      LIMIT 1`, [rfidUid, credentialRef]);
 
-    const card = cardResult.rows[0];
+    let card = cardResult.rows[0];
+    let retiredTap = false;
+    if (!card && rfidUid) {
+      const retiredResult = await pool.query(`
+        SELECT c.*, sp.first_name, sp.last_name, sp.student_number
+        FROM cards c JOIN student_profiles sp ON sp.id = c.student_id
+        WHERE c.retired_rfid_uid = $1 LIMIT 1`, [rfidUid]);
+      if (retiredResult.rows[0]) { card = retiredResult.rows[0]; retiredTap = true; }
+    }
     const facilityResult = facilityCode
       ? await pool.query('SELECT * FROM facilities WHERE UPPER(code) = $1', [facilityCode])
       : await pool.query('SELECT * FROM facilities WHERE id = $1', [facilityId]);
@@ -33,6 +44,8 @@ router.post('/check', requireRole('admin', 'validator'), async (req, res) => {
     let reason = '';
     if (!card) {
       reason = 'Card is not registered';
+    } else if (retiredTap) {
+      reason = 'RFID card has been retired and cannot be used';
     } else if (!facility) {
       reason = 'Facility is not registered';
     } else if (!facility.is_active) {

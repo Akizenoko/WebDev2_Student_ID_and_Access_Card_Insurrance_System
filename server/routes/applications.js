@@ -2,6 +2,8 @@ import crypto from 'crypto';
 import express from 'express';
 import pool from '../db/pool.js';
 import { requireRole } from '../middleware/auth.js';
+import { facilityCodesForStudent } from '../services/facilityAccess.js';
+import { retireCardCredential } from '../services/cardRetirement.js';
 
 const router = express.Router();
 
@@ -426,7 +428,11 @@ router.patch('/:id/status', requireRole('admin', 'validator'), async (req, res) 
         await client.query('ROLLBACK');
         return res.status(400).json({ message: 'Tap the blank card on the reader first' });
       }
-      const dup = await client.query('SELECT 1 FROM cards WHERE rfid_uid = $1', [uid]);
+      // A retired card's UID is released for reassignment; only live cards block reuse.
+      const dup = await client.query(`
+        SELECT 1 FROM cards
+        WHERE rfid_uid = $1
+          AND status NOT IN ('lost', 'damaged', 'expired', 'replaced', 'revoked')`, [uid]);
       if (dup.rows.length) {
         await client.query('ROLLBACK');
         return res.status(409).json({ message: 'This RFID card is already assigned to another ID' });
@@ -452,8 +458,9 @@ router.patch('/:id/status', requireRole('admin', 'validator'), async (req, res) 
       const existing = await client.query('SELECT id FROM cards WHERE application_id = $1', [appId]);
       if (!existing.rows.length) {
         const app = appRes.rows[0];
-        const sp = await client.query('SELECT student_number FROM student_profiles WHERE id = $1', [app.student_id]);
+        const sp = await client.query('SELECT student_number, program, college FROM student_profiles WHERE id = $1', [app.student_id]);
         const studentCode = sp.rows[0]?.student_number?.replace('-', '') || 'CRD';
+        const facilityCodes = facilityCodesForStudent(sp.rows[0]?.program, sp.rows[0]?.college);
         const validUntil = new Date();
         validUntil.setMonth(validUntil.getMonth() + 5); // clock starts today, at handover
 
@@ -477,14 +484,9 @@ router.patch('/:id/status', requireRole('admin', 'validator'), async (req, res) 
             : await client.query("UPDATE cards SET status = 'expired' WHERE student_id = $1 AND status = 'active' RETURNING id", [app.student_id]);
           oldIds = r.rows.map(x => x.id);
         }
-        if (oldIds.length) {
-          await client.query("UPDATE cards SET access_status = 'revoked' WHERE id = ANY($1::int[])", [oldIds]);
-          await client.query('UPDATE card_permissions SET is_active = FALSE WHERE card_id = ANY($1::int[])', [oldIds]);
-          for (const id of oldIds) {
-            await client.query(
-              `INSERT INTO card_status_history (card_id, from_access_status, to_access_status, changed_by, reason)
-               VALUES ($1, NULL, 'revoked', $2, 'Superseded by new card')`, [id, req.user.id]);
-          }
+        for (const id of oldIds) {
+          // Revoke the old card and release its RFID UID for the new card.
+          await retireCardCredential(client, id, req.user.id, 'Superseded by new card');
         }
 
         // 2. make new card, already active
@@ -505,11 +507,17 @@ router.patch('/:id/status', requireRole('admin', 'validator'), async (req, res) 
         );
         const cardId = card.rows[0].id;
 
-        // 3. default door: Main Gate
+        // 3. default access: common facilities plus the labs required by the student's course
         await client.query(
-          `INSERT INTO card_permissions (card_id, facility_id, valid_until, granted_by)
-           SELECT $1, id, $2, $3 FROM facilities WHERE code = 'GATE-MAIN'`,
-          [cardId, validUntil.toISOString().split('T')[0], req.user.id]
+          `INSERT INTO card_permissions (card_id, facility_id, valid_from, valid_until, is_active, granted_by)
+           SELECT $1, id, CURRENT_DATE, $2, TRUE, $3 FROM facilities
+           WHERE is_active = TRUE AND code = ANY($4::text[])
+           ON CONFLICT (card_id, facility_id) DO UPDATE
+             SET valid_from = EXCLUDED.valid_from,
+                 valid_until = EXCLUDED.valid_until,
+                 is_active = TRUE,
+                 granted_by = EXCLUDED.granted_by`,
+          [cardId, validUntil.toISOString().split('T')[0], req.user.id, facilityCodes]
         );
 
         // 4. log it
@@ -537,6 +545,16 @@ router.patch('/:id/status', requireRole('admin', 'validator'), async (req, res) 
 
     // Sync status with reissuance_requests if this is a replacement or renewal
     if (status === 'released') {
+      const recipient = await client.query(
+        `SELECT sp.user_id FROM applications a JOIN student_profiles sp ON sp.id = a.student_id WHERE a.id = $1`, [appId]
+      );
+      if (recipient.rows[0]) {
+        await client.query(
+          `INSERT INTO notifications (user_id, application_id, message)
+           VALUES ($1, $2, $3)`,
+          [recipient.rows[0].user_id, appId, 'Your university ID has been released and is now active. Claim it at the registrar.']
+        );
+      }
       await client.query(
         "UPDATE reissuance_requests SET status = 'released' WHERE application_id = $1",
         [appId]

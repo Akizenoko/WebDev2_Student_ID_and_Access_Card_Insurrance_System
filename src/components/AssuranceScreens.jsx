@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../services/api';
 import { Pagination } from './Pagination';
-import { usePaged } from '../hooks/usePaged';
+import { usePaged, PAGE_SIZE } from '../hooks/usePaged';
 
 const label = value => String(value || '—').replaceAll('_', ' ');
 const date = value => value ? String(value).slice(0, 10) : '—';
@@ -26,27 +26,50 @@ function ErrorLine({ error }) { return error ? <div className="auth-error" role=
 export function Facilities({ staff, cards }) {
   const [facilities, setFacilities] = useState([]);
   const [permissions, setPermissions] = useState([]);
+  const [permissionTotal, setPermissionTotal] = useState(0);
+  const [permissionPages, setPermissionPages] = useState(1);
+  const [permissionPage, setPermissionPage] = useState(1);
+  const [permissionFilter, setPermissionFilter] = useState({ q: '', status: 'all', facility_id: '' });
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [form, setForm] = useState({ name: '', code: '', location: '' });
   const [grant, setGrant] = useState({ card_id: '', facility_id: '', valid_from: '', valid_until: '' });
   const facilityPager = usePaged(facilities);
-  const permissionPager = usePaged(permissions);
-  const load = async () => {
+
+  const load = useCallback(async () => {
     try {
-      const [f, p] = await Promise.all([api.getFacilities(), api.getPermissions()]);
-      setFacilities(f); setPermissions(p);
+      const [f, p] = await Promise.all([
+        api.getFacilities(),
+        api.getPermissions({
+          q: permissionFilter.q,
+          status: permissionFilter.status,
+          facility_id: permissionFilter.facility_id,
+          page: permissionPage,
+          limit: PAGE_SIZE,
+        }),
+      ]);
+      setFacilities(f);
+      setPermissions(p.rows);
+      setPermissionTotal(p.total);
+      setPermissionPages(p.pages);
     } catch (err) { setError(err.message); }
-  };
-  useEffect(() => { const t = setTimeout(load, 0); return () => clearTimeout(t); }, []);
+  }, [permissionFilter, permissionPage]);
+  useEffect(() => { const t = setTimeout(load, 0); return () => clearTimeout(t); }, [load]);
+
   const updateForm = event => setForm(current => ({ ...current, [event.target.name]: event.target.value }));
   const updateGrant = event => setGrant(current => ({ ...current, [event.target.name]: event.target.value }));
+  const updateFilter = event => {
+    setPermissionFilter(current => ({ ...current, [event.target.name]: event.target.value }));
+    setPermissionPage(1);
+  };
 
   const addFacility = async event => {
     event.preventDefault(); setError(''); setNotice('');
     try {
-      await api.createFacility(form);
-      setForm({ name: '', code: '', location: '' }); setNotice('Facility added.'); await load();
+      const created = await api.createFacility(form);
+      setForm({ name: '', code: '', location: '' });
+      setNotice(`Facility added and granted to ${created.granted_count ?? 0} eligible active card(s).`);
+      await load();
     } catch (err) { setError(err.message); }
   };
   const grantAccess = async event => {
@@ -63,11 +86,17 @@ export function Facilities({ staff, cards }) {
     try { await api.revokePermission(id); setNotice('Permission revoked.'); await load(); }
     catch (err) { setError(err.message); }
   };
-  const deactivate = async id => {
+  const toggleFacility = async (facility, isActive) => {
     setError(''); setNotice('');
-    try { await api.deactivateFacility(id); setNotice('Facility deactivated.'); await load(); }
-    catch (err) { setError(err.message); }
+    try {
+      await api.updateFacility(facility.id, { is_active: isActive });
+      setNotice(`Facility ${isActive ? 'activated' : 'deactivated'}.`);
+      await load();
+    } catch (err) { setError(err.message); }
   };
+
+  const permissionStart = permissionTotal ? (permissionPage - 1) * PAGE_SIZE + 1 : 0;
+  const permissionEnd = Math.min(permissionPage * PAGE_SIZE, permissionTotal);
 
   return <>
     <ErrorLine error={error} />{notice && <div className="portal-notice">{notice}<button onClick={() => setNotice('')}>Dismiss</button></div>}
@@ -89,15 +118,21 @@ export function Facilities({ staff, cards }) {
     </div>}
     <Section kicker="ACCESS ZONES" title={staff ? 'Registered facilities' : 'Permitted facilities'}>
       <div className="application-list">{facilityPager.items.map(f => <Row key={f.id} cells={[{ strong: f.name, sub: f.code }, { strong: f.location || 'No location set', sub: `${f.active_permissions} active permission(s)` }, { strong: f.is_active ? 'Active' : 'Inactive' }]}>
-        {staff && <button className="button button-compact" disabled={!f.is_active} onClick={() => deactivate(f.id)}>Deactivate</button>}
+        {staff && <button className="button button-compact" onClick={() => toggleFacility(f, !f.is_active)}>{f.is_active ? 'Deactivate' : 'Activate'}</button>}
       </Row>)}</div>
       <Pagination {...facilityPager} onPage={facilityPager.setPage} />
     </Section>
-    <Section kicker="CREDENTIAL RIGHTS" title={staff ? 'Assigned permissions' : 'My access permissions'}>
-      <div className="application-list">{permissionPager.items.map(p => <Row key={p.id} cells={[{ strong: p.facility_name, sub: p.facility_code }, { strong: p.card_number, sub: p.credential_ref }, { strong: p.student_number, sub: `${p.first_name} ${p.last_name}` }, { strong: `${date(p.valid_from)} – ${date(p.valid_until)}` }, { strong: p.is_active ? 'Active' : 'Revoked' }]}>
+    <Section kicker="CREDENTIAL RIGHTS" title={staff ? 'Assigned permissions' : 'My access permissions'} actions={
+      <div className="list-filters">
+        <input name="q" value={permissionFilter.q} onChange={updateFilter} placeholder="Search student, card or facility" aria-label="Search permissions" />
+        <select name="facility_id" value={permissionFilter.facility_id} onChange={updateFilter} aria-label="Filter by facility"><option value="">All facilities</option>{facilities.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}</select>
+        <select name="status" value={permissionFilter.status} onChange={updateFilter} aria-label="Filter by status"><option value="all">All permissions</option><option value="active">Active</option><option value="revoked">Revoked</option></select>
+      </div>
+    }>
+      <div className="application-list">{permissions.map(p => <Row key={p.id} cells={[{ strong: p.facility_name, sub: p.facility_code }, { strong: p.card_number, sub: p.credential_ref }, { strong: p.student_number, sub: `${p.first_name} ${p.last_name}` }, { strong: `${date(p.valid_from)} – ${date(p.valid_until)}` }, { strong: p.is_active ? 'Active' : 'Revoked' }]}>
         {staff && p.is_active && <button className="button button-danger-quiet" onClick={() => revoke(p.id)}>Revoke</button>}
       </Row>)}</div>
-      <Pagination {...permissionPager} onPage={permissionPager.setPage} />
+      <Pagination page={permissionPage} pages={permissionPages} total={permissionTotal} start={permissionStart} end={permissionEnd} onPage={setPermissionPage} />
     </Section>
   </>;
 }
@@ -108,7 +143,7 @@ export function Facilities({ staff, cards }) {
 export function AccessControl({ staff, cards, onRefresh }) {
   const [facilities, setFacilities] = useState([]);
   const [attempts, setAttempts] = useState([]);
-  const [scan, setScan] = useState({ rfid_uid: '', facility_code: '' });
+  const [scan, setScan] = useState({ rfid_uid: '', credential_ref: '', facility_code: '' });
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -128,7 +163,8 @@ export function AccessControl({ staff, cards, onRefresh }) {
   useEffect(() => { const t = setTimeout(load, 0); return () => clearTimeout(t); }, [staff, load]);
   const runScan = async event => {
     event.preventDefault(); setError(''); setNotice(''); setResult(null);
-    const payload = scan; setScan(s => ({ ...s, rfid_uid: '' })); try { const outcome = await api.checkAccess(payload); setResult(outcome); await load(); }
+    if (!scan.rfid_uid.trim() && !scan.credential_ref.trim()) { setError('Tap the card or enter its credential reference.'); return; }
+    const payload = scan; setScan(s => ({ ...s, rfid_uid: '', credential_ref: '' })); try { const outcome = await api.checkAccess(payload); setResult(outcome); await load(); }
     catch (err) { setError(err.message); }
   };
   const saveAccessStatus = async event => {
@@ -179,7 +215,8 @@ export function AccessControl({ staff, cards, onRefresh }) {
     {staff && <form className="surface module-form scan-form" onSubmit={runScan}>
       <h3>Simulated card scan</h3><p className="muted">The reader types the UID and submits when it sends Enter.</p>
       <div className="split-fields">
-        <label className="input-group"><span>Tap card</span><input autoFocus value={scan.rfid_uid} onChange={e => setScan(s => ({ ...s, rfid_uid: e.target.value }))} placeholder="Tap card on reader" required /></label>
+        <label className="input-group"><span>Tap card (RFID)</span><input autoFocus value={scan.rfid_uid} onChange={e => setScan(s => ({ ...s, rfid_uid: e.target.value }))} placeholder="Tap card on reader" /></label>
+        <label className="input-group"><span>Or credential reference</span><input value={scan.credential_ref} onChange={e => setScan(s => ({ ...s, credential_ref: e.target.value }))} placeholder="CRD-XXXXXXXX" /></label>
         <label className="input-group"><span>Facility</span><select value={scan.facility_code} onChange={e => setScan(s => ({ ...s, facility_code: e.target.value }))} required><option value="">Select facility</option>{facilities.filter(f => f.is_active).map(f => <option key={f.id} value={f.code}>{f.name} ({f.code})</option>)}</select></label>
       </div>
       <button className="button button-primary">Run access check</button>
@@ -206,12 +243,14 @@ export function Revalidation({ staff }) {
   const [file, setFile] = useState(null);
   const [review, setReview] = useState(null);
   const [remarks, setRemarks] = useState('');
+  const [showAll, setShowAll] = useState(false);
   const pager = usePaged(records);
-  const load = async () => {
-    try { setRecords(await api.getRevalidations()); }
-    catch (err) { setError(err.message); }
-  };
-  useEffect(() => { const t = setTimeout(load, 0); return () => clearTimeout(t); }, []);
+  const load = useCallback(async () => {
+    try {
+      setRecords(await api.getRevalidations(staff ? { status: showAll ? 'all' : 'pending' } : {}));
+    } catch (err) { setError(err.message); }
+  }, [staff, showAll]);
+  useEffect(() => { const t = setTimeout(load, 0); return () => clearTimeout(t); }, [load]);
   const chooseFile = event => {
     const selected = event.target.files?.[0];
     if (!selected) return setFile(null);
@@ -242,7 +281,7 @@ export function Revalidation({ staff }) {
       <label className="input-group"><span>Current Certificate of Registration</span><input className="file-input" type="file" accept="image/png,image/jpeg" onChange={chooseFile} required /></label>
       <button className="button button-primary">Submit for review</button>
     </form>}
-    <Section kicker="REASSURANCE" title={staff ? 'Semester revalidation queue' : 'My revalidation history'}>
+    <Section kicker="REASSURANCE" title={staff ? 'Semester revalidation queue' : 'My revalidation history'} actions={staff && <button className="button button-compact" onClick={() => setShowAll(current => !current)}>{showAll ? 'Show pending only' : 'Show reviewed records'}</button>}>
       <div className="application-list">{pager.items.map(r => <Row key={r.id} cells={[{ strong: `${r.student_number}`, sub: `${r.first_name} ${r.last_name}` }, { strong: r.semester, sub: `${r.active_cards} active card(s)` }, { strong: label(r.status) }, { strong: r.reviewed_at ? date(r.reviewed_at) : 'Awaiting review', sub: r.reviewer_email || '' }, { strong: r.remarks || '—' }]}>
         <div className="inline-actions">{r.cor_path && <a className="text-button" href={r.cor_path} target="_blank" rel="noreferrer">View COR</a>}{staff && <>
           <button className="button button-compact" onClick={() => setReview({ record: r, status: 'verified' })}>Verify</button>
@@ -265,14 +304,16 @@ export function LossReports({ staff }) {
   const [remarks, setRemarks] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [showAll, setShowAll] = useState(false);
   const isLoss = report => /lost|stolen/i.test(report.reason || '');
   const visible = staff ? reports : reports.filter(isLoss);
   const pager = usePaged(visible);
-  const load = async () => {
-    try { setReports(await api.getReissuanceRequests()); }
-    catch (err) { setError(err.message); }
-  };
-  useEffect(() => { const t = setTimeout(load, 0); return () => clearTimeout(t); }, []);
+  const load = useCallback(async () => {
+    try {
+      setReports(await api.getReissuanceRequests(staff && showAll ? { all: '1' } : {}));
+    } catch (err) { setError(err.message); }
+  }, [staff, showAll]);
+  useEffect(() => { const t = setTimeout(load, 0); return () => clearTimeout(t); }, [load]);
   const decide = async event => {
     event.preventDefault(); setError(''); setNotice('');
     try {
@@ -282,7 +323,7 @@ export function LossReports({ staff }) {
   };
   return <>
     <ErrorLine error={error} />{notice && <div className="portal-notice">{notice}<button onClick={() => setNotice('')}>Dismiss</button></div>}
-    <Section kicker="LOSS & REPLACEMENT" title={staff ? 'Lost-ID reports' : 'My loss and replacement reports'}>
+    <Section kicker="LOSS & REPLACEMENT" title={staff ? 'Lost-ID reports' : 'My loss and replacement reports'} actions={staff && <button className="button button-compact" onClick={() => setShowAll(current => !current)}>{showAll ? 'Show pending only' : 'Show reviewed reports'}</button>}>
       <div className="application-list">{pager.items.map(r => <Row key={r.id} cells={[{ strong: `${r.student?.first_name} ${r.student?.last_name}`, sub: r.student?.student_number }, { strong: r.original_card_number, sub: r.application?.application_no }, { strong: r.reason, sub: r.date_lost ? `Lost ${date(r.date_lost)}` : '' }, { strong: label(r.verification_status), sub: r.verified_by_email || '' }, { strong: r.payment_reference || 'No payment reference' }]}>
         <div className="inline-actions">{r.proof_path && <a className="text-button" href={r.proof_path} target="_blank" rel="noreferrer">Affidavit</a>}{staff && <>
           <button className="button button-compact" onClick={() => setVerify({ report: r, decision: 'verified' })}>Verify</button>

@@ -76,6 +76,8 @@ ALTER TABLE cards ADD COLUMN IF NOT EXISTS access_activated_at TIMESTAMPTZ;
 ALTER TABLE cards ADD COLUMN IF NOT EXISTS validated_semester VARCHAR(30);
 ALTER TABLE cards ADD COLUMN IF NOT EXISTS validated_at TIMESTAMPTZ;
 ALTER TABLE cards ADD COLUMN IF NOT EXISTS rfid_uid VARCHAR(40) UNIQUE;
+-- Keeps a retired UID for history while freeing rfid_uid for reuse on a new card.
+ALTER TABLE cards ADD COLUMN IF NOT EXISTS retired_rfid_uid VARCHAR(40);
 UPDATE cards
   SET valid_until = (COALESCE(validated_at::date, issue_date) + INTERVAL '5 months')::date
   WHERE valid_until > (COALESCE(validated_at::date, issue_date) + INTERVAL '5 months')::date;
@@ -193,7 +195,9 @@ INSERT INTO facilities (name, code, location, description) VALUES
   ('Main Gate', 'GATE-MAIN', 'Main entrance', 'Campus entrance control'),
   ('University Library', 'LIB-MAIN', 'Library building', 'Library reading and borrowing areas'),
   ('Registrar Office', 'REG-OFFICE', 'Administration building', 'Student records and ID services'),
-  ('Science Laboratory', 'LAB-SCI', 'Science building', 'Controlled laboratory access')
+  ('Science Laboratory', 'LAB-SCI', 'Science building', 'Controlled laboratory access'),
+  ('Computer Laboratory', 'LAB-COMP', 'Computing building', 'Computer laboratory access for computing courses'),
+  ('Chemistry Laboratory', 'LAB-CHEM', 'Science building', 'Chemistry laboratory access for chemistry courses')
 ON CONFLICT (code) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS card_permissions (

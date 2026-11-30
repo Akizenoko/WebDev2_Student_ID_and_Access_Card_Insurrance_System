@@ -222,8 +222,9 @@ export const api = {
     return result;
   },
 
-  async getReissuanceRequests() {
-    const res = await fetch(`${API_BASE}/reissuance`, {
+  async getReissuanceRequests(params = {}) {
+    const query = new URLSearchParams(params).toString();
+    const res = await fetch(`${API_BASE}/reissuance${query ? `?${query}` : ''}`, {
       headers: authHeaders(),
     });
     const data = await res.json().catch(() => []);
@@ -283,8 +284,14 @@ export const api = {
   async getPermissions(params = {}) {
     const query = new URLSearchParams(params).toString();
     const res = await fetch(`${API_BASE}/facilities/permissions${query ? `?${query}` : ''}`, { headers: authHeaders() });
-    const data = await res.json().catch(() => []);
-    return Array.isArray(data) ? data : [];
+    const data = await res.json().catch(() => ({}));
+    if (Array.isArray(data)) return { rows: data, total: data.length, page: 1, pages: 1 };
+    return {
+      rows: Array.isArray(data.rows) ? data.rows : [],
+      total: Number(data.total) || 0,
+      page: Number(data.page) || 1,
+      pages: Number(data.pages) || 1,
+    };
   },
   async grantPermission(facilityId, payload) { return apiJson(`/facilities/${facilityId}/permissions`, 'POST', payload); },
   async updatePermission(id, payload) { return apiJson(`/facilities/permissions/${id}`, 'PATCH', payload); },

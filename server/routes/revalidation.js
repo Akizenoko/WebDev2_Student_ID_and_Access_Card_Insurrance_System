@@ -16,7 +16,12 @@ router.get('/', async (req, res) => {
       values.push(req.user.profileId);
       conditions.push(`rv.student_id = $${values.length}`);
     }
-    const { status, semester } = req.query;
+    const { semester } = req.query;
+    // Staff land on the pending review queue; students see their own history.
+    // ?status=all (or an explicit status) can be used to view decided records.
+    const status = req.query.status !== undefined
+      ? req.query.status
+      : (req.user.role === 'student' ? undefined : 'pending');
     if (status && status !== 'all') { values.push(status); conditions.push(`rv.status = $${values.length}`); }
     if (semester && semester !== 'all') { values.push(semester); conditions.push(`rv.semester = $${values.length}`); }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
