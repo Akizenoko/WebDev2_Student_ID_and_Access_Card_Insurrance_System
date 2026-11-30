@@ -223,3 +223,57 @@ feat: add RFID card handover and access scanning
 - Add UPRESS photo reminders and reader support.
 - Send OTP email in development; log fallback code if SMTP fails.
 - Add blank .env.example and update setup instructions.
+
+---
+
+## Updates 2026-11-30 — current database behavior - Carl
+
+> This section documents the latest changes. Where it differs from the older notes above, use this section.
+
+### Registration fields
+
+- `student_profiles.middle_name` is now captured on the registration form (the column already existed in the schema).
+- College and degree program are now linked: selecting a college filters the program dropdown. New options include **College of Science and Mathematics**, programs **BS Chemistry / BS Biology / BS Physics**, and **ACTNT / ACTAD** under Computing Studies (`src/components/AuthPortal.jsx`, `programsByCollege` map).
+
+### Facilities and default access
+
+- Two facilities were added to `facilities` (in both `database/schema.sql` and `server/db/accessSchema.js`, using `ON CONFLICT (code) DO NOTHING`):
+  - `LAB-COMP` — Computer Laboratory
+  - `LAB-CHEM` — Chemistry Laboratory
+- Default entitlement rules live in `server/services/facilityAccess.js`:
+  - Everyone: `GATE-MAIN`, `LIB-MAIN`, `REG-OFFICE`
+  - Computing programs/colleges → `LAB-COMP`
+  - Chemistry → `LAB-CHEM` and `LAB-SCI`
+  - Biology, Physics, and other science/lab courses → `LAB-SCI`
+- At card release, `server/routes/applications.js` inserts/updates `card_permissions` for every entitled active facility using the new card's `valid_until` (`ON CONFLICT (card_id, facility_id) DO UPDATE`). Earlier "Main Gate only" wording above is superseded.
+- Registering a new facility (`POST /api/facilities`) backfills that facility to active, currently valid cards whose course is entitled to its code, and returns `granted_count`.
+- Facilities can be activated/deactivated with `PATCH /api/facilities/:id` (`{ "is_active": true | false }`). Inactive facilities are hidden from student lists and denied at scans.
+- `GET /api/facilities/permissions` now supports server-side filtering and pagination: `q` (student/card/credential/facility search), `facility_id`, `status` (`active`/`revoked`), `card_id` (staff only), `page`, and `limit` (default 7, max 100). It returns `{ rows, total, page, pages, limit }` instead of a bare array. Students are always scoped to their own profile.
+
+### RFID lifecycle / retired cards
+
+- `cards.rfid_uid` remains `UNIQUE`; `retired_rfid_uid` was added (non-unique, audit only) in `database/schema.sql` and `server/db/accessSchema.js`. Existing databases receive it on server restart or by running `database/migrate.sql`.
+- A release requires a blank-card UID (4–32 uppercase letters/digits). Only a **live** card blocks reuse of that UID.
+- Verified loss/damage (`PATCH /api/reissuance/:id/verify`) and superseded/expired cards now call `server/services/cardRetirement.js`, which:
+  1. copies `rfid_uid` → `retired_rfid_uid`,
+  2. clears `rfid_uid` so the same physical card can be reissued on another record,
+  3. sets `access_status = 'revoked'` and deactivates all `card_permissions`,
+  4. writes a `card_status_history` entry containing the retired UID.
+- Manual terminal physical statuses (`lost`, `damaged`, `replaced`, `expired`, `revoked`) via `PATCH /api/cards/:id/status` apply the same retirement.
+- Scanning the retired physical card is denied with `RFID card has been retired and cannot be used`. The scan endpoint also accepts `credential_ref` as an alternative to the RFID UID.
+
+### Verification queues
+
+- `GET /api/revalidation` defaults staff to `rv.status = 'pending'`; decided records leave the default queue. `?status=all` (or a specific status) shows reviewed records.
+- `GET /api/reissuance` defaults staff to `verification_status = 'pending'` (plus legacy `NULL`); `?all=1` shows all reports.
+- Students always receive all of their own revalidation/reissuance records.
+- The staff UI includes a "Show reviewed records / reports" toggle to view decided items.
+
+### Other behavior
+
+- `PATCH /api/applications/:id/status` with `status = 'released'` now also creates a release notification for the student (in addition to the earlier "Ready for Pickup" notice).
+- The Desktop guide `Student With No ID - Step by Step Process.txt` was updated with the dependent program dropdown, course-based facilities, RFID retirement, and queue behavior.
+
+### Migration reminder
+
+For an existing local database, restart the backend (which runs `server/db/accessSchema.js`) or run `psql -U postgres -d student_id_db -f database/migrate.sql`. Recreating the database is not required.
