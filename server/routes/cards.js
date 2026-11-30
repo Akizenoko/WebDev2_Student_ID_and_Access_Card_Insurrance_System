@@ -242,10 +242,17 @@ router.get('/credential/:ref', requireRole('admin', 'validator'), async (req, re
 
 router.patch('/:id/access-status', requireRole('admin', 'validator'), async (req, res) => {
   const cardId = Number(req.params.id);
-  const { access_status, reason } = req.body;
+  const { access_status, reason, rfid_uid } = req.body;
   if (!Number.isInteger(cardId) || !ACCESS_STATES.includes(access_status)) return res.status(400).json({ message: 'Invalid access status' });
-  const before = await pool.query('SELECT id, status, access_status FROM cards WHERE id = $1', [cardId]);
+  const before = await pool.query('SELECT id, status, access_status, rfid_uid FROM cards WHERE id = $1', [cardId]);
   if (!before.rows.length) return res.status(404).json({ message: 'Card not found' });
+  const current = before.rows[0];
+  if (access_status === 'active') {
+    if (current.status !== 'active') return res.status(409).json({ message: 'Only a physically issued, active ID can be activated' });
+    if (!['requested', 'pending_activation'].includes(current.access_status)) return res.status(409).json({ message: 'Card must have a pending activation request' });
+    const scannedUid = typeof rfid_uid === 'string' ? rfid_uid.trim().toUpperCase() : '';
+    if (!current.rfid_uid || scannedUid !== current.rfid_uid.toUpperCase()) return res.status(409).json({ message: 'Tap the student’s physical ID on the reader to confirm handover before activation' });
+  }
   const result = await pool.query(
     `UPDATE cards SET access_status = $1::varchar, access_activated_at = CASE WHEN $1::varchar = 'active' THEN NOW() ELSE access_activated_at END WHERE id = $2 RETURNING id, status, access_status`,
     [access_status, cardId]

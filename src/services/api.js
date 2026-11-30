@@ -65,6 +65,15 @@ export const api = {
     return Array.isArray(data) ? data : [];
   },
 
+  async createValidator(data) {
+    const res = await fetch(`${API_BASE}/auth/staff`, {
+      method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(data),
+    });
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(result.message || 'Unable to create validator account');
+    return result;
+  },
+
   async setUserActive(id, active, reason) {
     const res = await fetch(`${API_BASE}/auth/users/${id}/active`, { method: 'PATCH', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ active, reason }) });
     const data = await res.json().catch(() => ({}));
@@ -176,9 +185,9 @@ export const api = {
     return data;
   },
 
-  async setAccessStatus(id, access_status, reason) {
+  async setAccessStatus(id, access_status, reason, rfid_uid) {
     const res = await fetch(`${API_BASE}/cards/${id}/access-status`, {
-      method: 'PATCH', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ access_status, reason }),
+      method: 'PATCH', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ access_status, reason, rfid_uid }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.message || 'Unable to update access status');

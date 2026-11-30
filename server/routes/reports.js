@@ -32,6 +32,9 @@ router.get('/summary', requireRole('admin', 'validator'), async (req, res) => {
     const { rows } = await pool.query(`
       SELECT
         (SELECT COUNT(*) FROM applications WHERE status IN ('submitted','processing','ready') AND deleted_at IS NULL) AS open_applications,
+        (SELECT COUNT(*) FROM applications
+          WHERE deleted_at IS NULL
+            AND (submitted_at AT TIME ZONE 'Asia/Manila')::date = (NOW() AT TIME ZONE 'Asia/Manila')::date) AS applications_today,
         (SELECT COUNT(*) FROM cards WHERE access_status = 'requested') AS pending_access_requests,
         (SELECT COUNT(*) FROM reissuance_requests WHERE verification_status = 'pending') AS pending_loss_reports,
         (SELECT COUNT(*) FROM revalidations WHERE status = 'pending') AS pending_revalidations,

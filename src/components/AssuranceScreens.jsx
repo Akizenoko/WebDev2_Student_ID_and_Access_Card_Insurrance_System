@@ -147,7 +147,7 @@ export function AccessControl({ staff, cards, onRefresh }) {
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [accessControl, setAccessControl] = useState({ card_id: '', access_status: 'active', reason: '' });
+  const [accessControl, setAccessControl] = useState({ card_id: '', access_status: 'active', reason: '', rfid_uid: '' });
   const [physicalControl, setPhysicalControl] = useState({ card_id: '', status: 'active', reason: '' });
   const [reference, setReference] = useState('');
   const [referenceResult, setReferenceResult] = useState(null);
@@ -170,7 +170,7 @@ export function AccessControl({ staff, cards, onRefresh }) {
   const saveAccessStatus = async event => {
     event.preventDefault(); setError(''); setNotice('');
     try {
-      await api.setAccessStatus(Number(accessControl.card_id), accessControl.access_status, accessControl.reason);
+      await api.setAccessStatus(Number(accessControl.card_id), accessControl.access_status, accessControl.reason, accessControl.rfid_uid);
       setNotice('Access credential status updated.');
       await load(); onRefresh?.();
     } catch (err) { setError(err.message); }
@@ -195,8 +195,8 @@ export function AccessControl({ staff, cards, onRefresh }) {
         <h3>Credential / access state</h3>
         <label className="input-group"><span>Card</span><select value={accessControl.card_id} onChange={e => setAccessControl(s => ({ ...s, card_id: e.target.value }))} required><option value="">Select card</option>{cards.map(card => <option key={card.id} value={card.id}>{card.card_number} · {card.credential_ref || 'no reference'}</option>)}</select></label>
         <label className="input-group"><span>Access status</span><select value={accessControl.access_status} onChange={e => setAccessControl(s => ({ ...s, access_status: e.target.value }))}>{accessStates.map(state => <option key={state}>{state}</option>)}</select></label>
-        <label className="input-group"><span>Reason <em>Recommended</em></span><input value={accessControl.reason} onChange={e => setAccessControl(s => ({ ...s, reason: e.target.value }))} placeholder="e.g. activation approved" /></label>
-        <button className="button button-primary">Save access state</button>
+        {accessControl.access_status === 'active' && <label className="input-group"><span>Tap student ID on reader <em>Required to confirm handover</em></span><input autoFocus value={accessControl.rfid_uid} onChange={e => setAccessControl(s => ({ ...s, rfid_uid: e.target.value }))} placeholder="Tap physical ID on RFID reader" required /></label>}<label className="input-group"><span>Reason <em>Recommended</em></span><input value={accessControl.reason} onChange={e => setAccessControl(s => ({ ...s, reason: e.target.value }))} placeholder="e.g. activation approved" /></label>
+        <button className="button button-primary">{accessControl.access_status === 'active' ? 'Confirm pickup and activate' : 'Save access state'}</button>
       </form>
       <form className="surface module-form" onSubmit={savePhysicalStatus}>
         <h3>Physical ID state</h3>
@@ -391,7 +391,7 @@ export function ReportsOverview() {
   if (error) return <ErrorLine error={error} />;
   if (!summary) return <p className="muted">Loading report…</p>;
   const cards = [
-    ['Open applications', summary.open_applications], ['Pending access requests', summary.pending_access_requests],
+    ['Applications today', summary.applications_today], ['Open applications', summary.open_applications], ['Pending access requests', summary.pending_access_requests],
     ['Pending loss reports', summary.pending_loss_reports], ['Pending revalidations', summary.pending_revalidations],
     ['Active access cards', summary.active_access_cards], ['Blocked access cards', summary.blocked_access_cards],
     ['Active facilities', summary.active_facilities], ['Scans today', summary.scans_today],

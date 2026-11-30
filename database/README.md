@@ -96,9 +96,9 @@ The current app is only `src/App.jsx` → `src/components/AuthPortal.jsx` (login
 3. **Staff review.** Admin/validator moves `submitted → processing → ready → released`; the transition map, remarks for reject/correction, and an official staff-captured photo are enforced server-side (`applications.js:369-433`, `StaffPhotoCapture.jsx`, `applications.js:533-545`). Moving to `ready` notifies the student to pick up the card (`applications.js:486-498`).
 4. **Card record is created at `released`** (`applications.js:435-484`): one `cards` row with `status = 'active'`, `access_status = 'unregistered'`, `credential_ref = CRD-...`, and `valid_until` = 5 months from issue. Replacement/renewal also change the old card's **physical** status here.
 5. **Student requests activation.** The "My card" view shows **Request activation** only when `status === 'active'` and `access_status` is `inactive`/`unregistered` (`PortalDashboard.jsx:23`). The server sets `access_status = 'requested'` and notifies admins/validators (`server/routes/cards.js:193-219`).
-6. **Staff activates.** Staff portal → **Access control** → *Credential / access state* → choose `active` (`AssuranceScreens.jsx:158-164`, `cards.js:242-254`). This stamps `access_activated_at`.
-7. **Grant facility permissions.** Access is not granted by activation alone: staff must grant per-facility permissions (`server/routes/facilities.js:129-159`), otherwise scans are denied with "No active permission for this facility".
-8. **Scan check.** Staff enters the `credential_ref` + facility. The server checks card state, access state, `valid_until`, facility active, and an active dated permission, then logs every attempt in `access_attempts` (`server/routes/access.js:11-81`). This is a **simulated** scan — there is no QR/barcode/RFID reader or printer in the project.
+6. **Staff confirms pickup and activates.** Staff portal → **Access control** → *Credential / access state*. Staff selects the card, chooses `active`, then taps the physical ID on the RFID reader. The server compares the scanned UID with the UID saved on that card at release. Activation succeeds only for a physically active card with a pending activation request and a matching UID (`AssuranceScreens.jsx`, `cards.js`). This stamps `access_activated_at`.
+7. **Facility permissions.** At release, the system grants currently active facility permissions based on the student's college/program entitlements (`server/services/facilityAccess.js`, `server/routes/applications.js`). Staff can review or change permissions. A scan without a valid permission is denied.
+8. **Scan check.** Staff taps the RFID card or enters its `credential_ref`, then selects a facility. The server checks card state, access state, `valid_until`, facility status, and active dated permission, then logs each attempt in `access_attempts` (`server/routes/access.js`). The reader interface accepts keyboard-emulated RFID input; the project does not include reader hardware, QR/barcode printing, or a physical printer.
 9. **Revalidation.** Each semester the student uploads a new COR; staff verifies → `valid_until` extended 5 months, or marks ineligible → access `revoked` (`server/routes/revalidation.js`).
 10. **Loss / damage.** Student submits report + proof + fee; a replacement/renewal application is created. Verifying a loss report revokes the old card's access (`server/routes/reissuance.js:295-336`).
 
@@ -212,6 +212,21 @@ Run these from the project root. They supersede the older steps above where they
 ### K. API quick map
 
 `/api/auth` (register, login, OTP), `/api/applications` (CRUD, `:id/status`, `:id/photo`, `:id/assign`), `/api/cards` (list/detail, `:id/access-request`, `:id/access-status`, `:id/status`, `credential/:ref`, `:id/history`, `:id/validate-semester`), `/api/facilities` (facilities + `:id/permissions`), `/api/access` (`/check`, `/attempts`), `/api/reissuance` (`:id/verify`), `/api/revalidation` (`:id/review`), `/api/reports`, `/api/notifications`, `/api/files`. See `src/services/api.js` for the frontend wrappers.
+
+### L. Latest portal and operations updates — 2026-11-30
+
+This section supersedes older review notes above where they conflict.
+
+- **Registration and login:** Registration requires a current COR image and email OTP verification. Active non-WMSU email addresses are accepted. Login remains email/password only; login OTP is out of scope.
+- **One credential:** The student ID is also the access card. Do not issue a separate access card. Existing duplicate and overlapping application checks remain in force.
+- **Pickup and activation:** `ready` sends the student a **Ready for Pickup** notification. At release, staff taps the blank RFID card and its UID is saved to the card record. The student requests activation. Staff must select that pending card and tap the same physical ID again; a mismatched UID, missing card UID, non-active physical status, or missing activation request blocks activation.
+- **Validator accounts:** An administrator creates a validator from **Accounts** using work email, employee number, office, and a password of at least 12 characters. Validator accounts use role `validator` and can review applications and access requests.
+- **Queue filters:** Applications support status, college, year-level, and submitted-date filters. Issued cards support college, year-level, and physical-status filters. CSV exports support college, status, request type, and date range.
+- **Daily report:** Reports show applications submitted today using the Asia/Manila date. The number counts application records, not unique students.
+- **Reissuance documents:** Lost/damaged requests require uploaded supporting evidence. Staff reviews the attached document in the application details before deciding the report.
+- **Visual settings:** The portal has no light/dark mode switch. Login OTP and theme switching were intentionally excluded from this update.
+
+**Updated manual checks:** Confirm validator provisioning is admin-only; confirm year-level filters on both queues; confirm the Manila daily count; confirm activation fails without a pending request or matching RFID tap, then succeeds with both; confirm failed activation does not set access status to `active`.
 
 
 nov/23/2026 - dolf
