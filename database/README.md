@@ -93,7 +93,7 @@ The current app is only `src/App.jsx` → `src/components/AuthPortal.jsx` (login
 
 1. **Register + verify email.** Student registers with a COR file; OTP verifies the email (`server/routes/auth.js`). Account and `student_profiles` are created here.
 2. **Apply.** Student submits `New ID` or `Renewal` from "Apply for credential" (`PortalDashboard.jsx:24`, `api.js:118-127`). Lost/damaged cards use the separate "Lost or damaged ID" form. The server blocks duplicates, renewal-before-expiry and overlapping reissues (`server/routes/applications.js:230-359`).
-3. **Staff review.** Admin/validator moves `submitted → processing → ready → released`; the transition map, remarks for reject/correction, and an official staff-captured photo are enforced server-side (`applications.js:369-433`, `StaffPhotoCapture.jsx`, `applications.js:533-545`). Moving to `ready` notifies the student to pick up the card (`applications.js:486-498`).
+3. **UPRESS photo and staff review.** A new student stays behind a required photo modal until admin/validator captures the official photo in **UPRESS photos**. New ID submission reuses that photo. Staff moves `submitted → processing → ready → released`; remarks for reject/correction and a photo before `ready` are enforced server-side. Moving to `ready` notifies the student to pick up the card.
 4. **Card record is created at `released`** (`applications.js:435-484`): one `cards` row with `status = 'active'`, `access_status = 'unregistered'`, `credential_ref = CRD-...`, and `valid_until` = 5 months from issue. Replacement/renewal also change the old card's **physical** status here.
 5. **Student requests activation.** The "My card" view shows **Request activation** only when `status === 'active'` and `access_status` is `inactive`/`unregistered` (`PortalDashboard.jsx:23`). The server sets `access_status = 'requested'` and notifies admins/validators (`server/routes/cards.js:193-219`).
 6. **Staff confirms pickup and activates.** Staff portal → **Access control** → *Credential / access state*. Staff selects the card, chooses `active`, then taps the physical ID on the RFID reader. The server compares the scanned UID with the UID saved on that card at release. Activation succeeds only for a physically active card with a pending activation request and a matching UID (`AssuranceScreens.jsx`, `cards.js`). This stamps `access_activated_at`.
@@ -217,7 +217,7 @@ Run these from the project root. They supersede the older steps above where they
 
 This section supersedes older review notes above where they conflict.
 
-- **Registration and login:** Registration requires a current COR image and email OTP verification. Active non-WMSU email addresses are accepted. Login remains email/password only; login OTP is out of scope.
+- **Registration and login:** Registration requires a current COR image and OTP verification of a @wmsu.edu.ph email address. Login remains email/password only; login OTP is out of scope.
 - **One credential:** The student ID is also the access card. Do not issue a separate access card. Existing duplicate and overlapping application checks remain in force.
 - **Pickup and activation:** `ready` sends the student a **Ready for Pickup** notification. At release, staff taps the blank RFID card and its UID is saved to the card record. The student requests activation. Staff must select that pending card and tap the same physical ID again; a mismatched UID, missing card UID, non-active physical status, or missing activation request blocks activation.
 - **Validator accounts:** An administrator creates a validator from **Accounts** using work email, employee number, office, and a password of at least 12 characters. Validator accounts use role `validator` and can review applications and access requests.
@@ -236,7 +236,7 @@ feat: add RFID card handover and access scanning
 - Revoke old card access on replacement or renewal; log card history.
 - Generate card IDs with crypto and scan by RFID UID.
 - Add UPRESS photo reminders and reader support.
-- Send OTP email in development; log fallback code if SMTP fails.
+- Send OTP email in development; return an error if SMTP fails so registration can be retried.
 - Add blank .env.example and update setup instructions.
 
 ---

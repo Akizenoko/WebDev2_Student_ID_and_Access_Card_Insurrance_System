@@ -65,6 +65,28 @@ export const api = {
     return Array.isArray(data) ? data : [];
   },
 
+  async getCurrentUser() {
+    const res = await fetch(`${API_BASE}/auth/me`, { headers: authHeaders() });
+    if (!res.ok) throw new Error('Could not check photo status');
+    return res.json();
+  },
+
+  async getStudentsAwaitingPhoto() {
+    const res = await fetch(`${API_BASE}/auth/students/awaiting-photo`, { headers: authHeaders() });
+    const data = await res.json().catch(() => []);
+    if (!res.ok) throw new Error(data.message || 'Could not load photo queue');
+    return data;
+  },
+
+  async setStudentPhoto(id, photo_file_id) {
+    const res = await fetch(`${API_BASE}/auth/students/${id}/photo`, {
+      method: 'PATCH', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ photo_file_id }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || 'Could not save official photo');
+    return data;
+  },
+
   async createValidator(data) {
     const res = await fetch(`${API_BASE}/auth/staff`, {
       method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(data),

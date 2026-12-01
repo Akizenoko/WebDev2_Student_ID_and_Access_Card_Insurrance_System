@@ -330,7 +330,7 @@ function ApplyModal({ isOpen, onClose, currentUser, onSuccess, applications = []
 
             <div className="form-group">
               <div className="form-hint" style={{ padding: '12px', borderRadius: '8px', background: '#eff6ff', color: '#1e3a8a' }}>
-                <strong>Official photo requirement:</strong> after your COR is verified, visit UPRESS for a staff member to capture your ID photo using the official camera.
+                <strong>Official photo requirement:</strong> UPRESS staff must capture your official ID photo before you apply for a New ID.
               </div>
             </div>
 

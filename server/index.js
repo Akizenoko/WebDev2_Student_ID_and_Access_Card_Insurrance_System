@@ -50,6 +50,7 @@ async function start() {
   expires_at TIMESTAMPTZ NOT NULL
 )`);
   await ensureAccessSchema(pool);
+  await pool.query('ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS photo_file_id INT REFERENCES uploaded_files(id)');
   // Keep existing local databases compatible with the current reissuance flow.
   await pool.query(
     'ALTER TABLE reissuance_requests ADD COLUMN IF NOT EXISTS proof_file_id INT REFERENCES uploaded_files(id)'

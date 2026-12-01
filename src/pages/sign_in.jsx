@@ -43,6 +43,11 @@ function SignInPage({ onLoginSuccess, onSwitchToLogin }) {
     e.preventDefault();
     setError('');
 
+    if (!/^[^\s@]+@wmsu\.edu\.ph$/i.test(formData.email.trim())) {
+      setError('Use your @wmsu.edu.ph email address for verification.');
+      return;
+    }
+
     if (formData.password !== formData.confirm_password) {
       setError('Passwords do not match');
       return;
@@ -286,12 +291,12 @@ function SignInPage({ onLoginSuccess, onSwitchToLogin }) {
                     type="email"
                     name="email"
                     className="form-input"
-                      placeholder="your.email@gmail.com"
+                      placeholder="student@wmsu.edu.ph"
                     value={formData.email}
                     onChange={handleChange}
                     required
                   />
-                  <span className="form-hint">A 6-digit verification code will be sent to this address. Gmail and other email providers are accepted.</span>
+                  <span className="form-hint">A 6-digit verification code will be sent to your @wmsu.edu.ph address.</span>
                 </div>
 
                 <div className="form-group">
@@ -335,7 +340,7 @@ function SignInPage({ onLoginSuccess, onSwitchToLogin }) {
                   style={{ marginTop: '10px', height: '46px', fontSize: '1rem' }}
                 >
                   <i className="fa-solid fa-user-plus"></i>
-                  {loading ? 'Creating Account...' : 'Complete Registration & Sign In'}
+                  {loading ? 'Please wait...' : 'Complete Registration & Sign In'}
                 </button>
               </form>
 

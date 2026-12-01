@@ -253,12 +253,16 @@ router.post('/', async (req, res) => {
     // verify student exists; FOR UPDATE locks the row so two simultaneous
     // requests from the same student can't both pass the duplicate check
     const sp = await client.query(
-      'SELECT id FROM student_profiles WHERE id = $1 FOR UPDATE',
+      'SELECT id, photo_file_id FROM student_profiles WHERE id = $1 FOR UPDATE',
       [Number(student_id)]
     );
     if (!sp.rows.length) {
       await client.query('ROLLBACK');
       return res.status(404).json({ message: 'Student profile not found' });
+    }
+    if (type === 'New ID' && isStudent && !sp.rows[0].photo_file_id) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ message: 'Visit UPRESS for your official ID photo before applying' });
     }
 
     if (type === 'New ID') {
@@ -336,7 +340,7 @@ router.post('/', async (req, res) => {
     const appRes = await client.query(
       `INSERT INTO applications (application_no, student_id, assigned_to, photo_file_id, type, status)
        VALUES ('TEMP', $1, $2, $3, $4, 'submitted') RETURNING id`,
-      [Number(student_id), assignedTo, photo_file_id ? Number(photo_file_id) : null, type]
+      [Number(student_id), assignedTo, type === 'New ID' && isStudent ? sp.rows[0].photo_file_id : (photo_file_id ? Number(photo_file_id) : null), type]
     );
     const appId = appRes.rows[0].id;
     const appNo = `APP-${year}-${String(appId).padStart(4, '0')}`;

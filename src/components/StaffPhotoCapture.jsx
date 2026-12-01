@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../services/api';
 
-export default function StaffPhotoCapture({ applicationId, onSaved }) {
+export default function StaffPhotoCapture({ applicationId, studentId, onSaved }) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const [preview, setPreview] = useState('');
@@ -38,8 +38,9 @@ export default function StaffPhotoCapture({ applicationId, onSaved }) {
     if (!preview) return;
     try {
       setSaving(true); setError('');
-      const file = await api.uploadFile({ kind: 'id_photo', storage_path: preview, original_name: `UPRESS-${applicationId}.jpg` });
-      await api.setApplicationPhoto(applicationId, file.id);
+      const file = await api.uploadFile({ kind: 'id_photo', storage_path: preview, original_name: `UPRESS-${applicationId || studentId}.jpg` });
+      if (studentId) await api.setStudentPhoto(studentId, file.id);
+      else await api.setApplicationPhoto(applicationId, file.id);
       onSaved?.();
     } catch (err) { setError(err.message || 'Unable to save the photo.'); }
     finally { setSaving(false); }

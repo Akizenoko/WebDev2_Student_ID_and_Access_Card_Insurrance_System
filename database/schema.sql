@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS uploaded_files (
 -- A student account is only eligible for processing after its current COR is on file.
 ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS college VARCHAR(150);
 ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS cor_file_id INT REFERENCES uploaded_files(id);
+ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS photo_file_id INT REFERENCES uploaded_files(id);
 
 CREATE TABLE IF NOT EXISTS applications (
   id SERIAL PRIMARY KEY,

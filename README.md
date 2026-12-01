@@ -4,14 +4,15 @@ Web portal for student ID applications, validation, card handover, and campus ac
 
 ## How the process works
 
-1. **Register:** Enter student and college details, choose a degree program, upload a current COR image, and verify the email with an OTP. Registration accepts active email addresses; login uses email and password without an OTP.
-2. **Apply:** Submit a new ID or renewal. The system blocks duplicate or overlapping requests. Lost or damaged cards use the reissuance form and require supporting documents.
-3. **Review:** An administrator or validator checks the application and COR, captures the official ID photo, then moves the request through review. Rejection and correction decisions require a written reason.
-4. **Prepare for pickup:** Staff marks the request ready. The student receives a notification that says **Ready for Pickup**.
-5. **Release the ID:** At handover, staff taps the blank card on the RFID reader. The card UID is saved to the student's ID record.
-6. **Request activation:** The student requests access activation from **My card**. The request notifies administrators and validators.
-7. **Confirm pickup and activate:** Staff selects the requested card, sets access status to active, and taps that same physical ID on the reader. The UID must match the one saved at release. The server rejects activation without a matching tap or pending request.
-8. **Use campus access:** Scans are checked against card status, activation, validity, facility status, and the card's facility permissions. Attempts are logged.
+1. **Register:** Enter student and college details, choose a degree program, upload a current COR image, and verify a @wmsu.edu.ph email with an OTP. Login uses email and password without an OTP.
+2. **UPRESS photo:** After email verification, active admins and validators receive a photo request notification. Newly registered students must visit UPRESS for staff to capture their official ID photo. The dashboard stays locked until it is saved.
+3. **Apply:** Submit a new ID or renewal. The New ID application uses the saved UPRESS photo. The system blocks duplicate or overlapping requests. Lost or damaged cards use the reissuance form and require supporting documents.
+4. **Review:** An administrator or validator checks the application and COR, then moves the request through review. Rejection and correction decisions require a written reason.
+5. **Prepare for pickup:** Staff marks the request ready. The student receives a notification that says **Ready for Pickup**.
+6. **Release the ID:** At handover, staff taps the blank card on the RFID reader. The card UID is saved to the student's ID record.
+7. **Request activation:** The student requests access activation from **My card**. The request notifies administrators and validators.
+8. **Confirm pickup and activate:** Staff selects the requested card, sets access status to active, and taps that same physical ID on the reader. The UID must match the one saved at release. The server rejects activation without a matching tap or pending request.
+9. **Use campus access:** Scans are checked against card status, activation, validity, facility status, and the card's facility permissions. Attempts are logged.
 
 ## Staff tools
 

@@ -231,7 +231,7 @@ function AuthModal({ isOpen, onClose, onLoginSuccess }) {
 
                   <button type="submit" className="btn-primary" disabled={loading} style={{ marginTop: '8px' }}>
                     <i className="fa-solid fa-user-plus" style={{ marginRight: '6px' }}></i>
-                    {loading ? 'Creating Account...' : 'Complete Registration'}
+                    {loading ? 'Please wait...' : 'Complete Registration'}
                   </button>
 
                   <div style={{ textAlign: 'center', fontSize: '0.85rem', color: '#9ca3af' }}>

@@ -9,19 +9,10 @@ import { sendOtpEmail } from '../mailer.js';
 const router = express.Router();
 
 const otpSecret = () => process.env.JWT_SECRET + '-otp';
+const isWmsuStudentEmail = email => /^[^\s@]+@wmsu\.edu\.ph$/.test(email.toLowerCase());
 
 const signToken = (user) =>
     jwt.sign({ id: user.id, role: user.role }, process.env.JWT_SECRET, { expiresIn: '2h' });
-
-async function deliverOtp(email, code) {
-  try {
-    await sendOtpEmail(email, code);
-  } catch (err) {
-    if (process.env.NODE_ENV === 'production') throw err;
-    console.error('OTP email delivery failed in development:', err.message);
-    console.log(`[DEV] OTP for ${email}: ${code}`);
-  }
-}
 
 async function getFullUser(userId, db = pool) {
     const { rows } = await db.query(
@@ -50,12 +41,20 @@ async function getFullUser(userId, db = pool) {
         photoUrl = '/assets/Arle.png';
     }
 
+    let photoRequired = false;
+    if (user.role === 'student' && p.rows[0] && !p.rows[0].photo_file_id) {
+        const history = await db.query(`SELECT
+          EXISTS (SELECT 1 FROM applications WHERE student_id = $1 AND status != 'rejected') AS has_application,
+          EXISTS (SELECT 1 FROM cards WHERE student_id = $1) AS has_card`, [p.rows[0].id]);
+        photoRequired = !history.rows[0].has_application && !history.rows[0].has_card;
+    }
+
     return {
         id: user.id,
         email: user.email,
         role: user.role,
         isActive: user.is_active,
-        profile: p.rows[0] ? { ...p.rows[0], photo_url: photoUrl } : null,
+        profile: p.rows[0] ? { ...p.rows[0], photo_url: photoUrl, photo_required: photoRequired } : null,
     };
 }
 
@@ -71,6 +70,10 @@ async function verifyRegistration(id, code, res) {
       return pending
         ? res.status(429).json({ message: 'Too many attempts. Please register again.' })
         : res.status(401).json({ message: 'Code expired or already used. Please register again.' });
+    }
+    if (!isWmsuStudentEmail(pending.email)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ message: 'Use your @wmsu.edu.ph email address for verification' });
     }
     if (!(await bcrypt.compare(code, pending.code_hash))) {
       await client.query('UPDATE pending_registrations SET attempts = attempts + 1 WHERE challenge_id = $1', [id]);
@@ -93,6 +96,10 @@ async function verifyRegistration(id, code, res) {
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
       [userId, form.student_number, form.first_name, form.middle_name, form.last_name, form.program,
         form.year_level, form.college, cor.rows[0].id]);
+    await client.query(
+      `INSERT INTO notifications (user_id, message)
+       SELECT id, $1 FROM users WHERE role IN ('admin', 'validator') AND is_active = TRUE`,
+      [`UPRESS photo request: ${form.first_name} ${form.last_name} (${form.student_number}) is waiting for an official ID photo.`]);
     await client.query('DELETE FROM pending_registrations WHERE challenge_id = $1', [id]);
     const session = { ...(await getFullUser(userId, client)), token: signToken(user.rows[0]) };
     await client.query('COMMIT');
@@ -196,8 +203,8 @@ router.post('/register', async (req, res) => {
         return res.status(400).json({ message: 'Password must be at least 8 characters' });
     }
     const cleanEmail = email.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-        return res.status(400).json({ message: 'Enter a valid email address for OTP verification' });
+    if (!isWmsuStudentEmail(cleanEmail)) {
+        return res.status(400).json({ message: 'Use your @wmsu.edu.ph email address for verification' });
     }
 
     // valid id numbers only ex. 2025-12345
@@ -241,7 +248,13 @@ if (cleanMiddle && cleanMiddle.length > 100) {
              code_hash = EXCLUDED.code_hash, expires_at = EXCLUDED.expires_at, attempts = 0`,
           [id, cleanEmail, await bcrypt.hash(password, 10), registration, await bcrypt.hash(code, 10)]
         );
-        await deliverOtp(cleanEmail, code);
+        try {
+          await sendOtpEmail(cleanEmail, code);
+        } catch (err) {
+          console.error('OTP email delivery failed:', err.message);
+          await pool.query('DELETE FROM pending_registrations WHERE challenge_id = $1', [id]);
+          return res.status(503).json({ message: 'We could not send the verification email. Please try again.' });
+        }
         res.status(202).json({
           otpRequired: true,
           challenge: jwt.sign({ id, purpose: 'registration' }, otpSecret(), { expiresIn: '5m' }),
@@ -282,6 +295,37 @@ router.get('/me', requireAuth, async (req, res) => {
     const user = await getFullUser(req.user.id);
     if (!user) return res.status(404).json({ message: 'User not found' });
     res.json(user);
+});
+
+router.get('/students/awaiting-photo', requireAuth, async (req, res) => {
+  if (!['admin', 'validator'].includes(req.user.role)) return res.status(403).json({ message: 'UPRESS staff access required' });
+  try {
+    const { rows } = await pool.query(`SELECT sp.id, sp.student_number, sp.first_name, sp.last_name, u.email
+      FROM student_profiles sp JOIN users u ON u.id = sp.user_id
+      WHERE sp.photo_file_id IS NULL AND u.is_active = TRUE
+        AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.student_id = sp.id AND a.status != 'rejected')
+        AND NOT EXISTS (SELECT 1 FROM cards c WHERE c.student_id = sp.id)
+      ORDER BY u.created_at ASC`);
+    res.json(rows);
+  } catch (err) { console.error(err); res.status(500).json({ message: 'Could not load photo queue' }); }
+});
+
+router.patch('/students/:id/photo', requireAuth, async (req, res) => {
+  if (!['admin', 'validator'].includes(req.user.role)) return res.status(403).json({ message: 'UPRESS staff access required' });
+  const studentId = Number(req.params.id);
+  const fileId = Number(req.body?.photo_file_id);
+  if (!Number.isInteger(studentId) || !Number.isInteger(fileId)) return res.status(400).json({ message: 'Invalid student or photo' });
+  try {
+    const photo = await pool.query("SELECT id FROM uploaded_files WHERE id = $1 AND uploaded_by = $2 AND kind = 'id_photo'", [fileId, req.user.id]);
+    if (!photo.rows.length) return res.status(400).json({ message: 'Capture an official UPRESS photo first' });
+    const { rows } = await pool.query(`UPDATE student_profiles sp SET photo_file_id = $1
+      WHERE sp.id = $2 AND sp.photo_file_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.student_id = sp.id AND a.status != 'rejected')
+        AND NOT EXISTS (SELECT 1 FROM cards c WHERE c.student_id = sp.id)
+      RETURNING sp.id, sp.photo_file_id`, [fileId, studentId]);
+    if (!rows.length) return res.status(409).json({ message: 'Student already has a photo or an ID record' });
+    res.json(rows[0]);
+  } catch (err) { console.error(err); res.status(500).json({ message: 'Could not save official photo' }); }
 });
 
 // GET /api/auth/users (admin only)
