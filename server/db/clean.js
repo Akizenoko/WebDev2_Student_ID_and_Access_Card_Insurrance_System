@@ -5,6 +5,7 @@ async function clean() {
   try {
     await client.query('BEGIN');
     await client.query('DELETE FROM notifications');
+    await client.query('DELETE FROM pending_registrations');
     await client.query('DELETE FROM email_otps');
     await client.query('DELETE FROM reissuance_requests');
     await client.query('DELETE FROM status_history');

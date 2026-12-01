@@ -40,6 +40,15 @@ app.get('/api/health', (req, res) => {
 
 
 async function start() {
+  await pool.query(`CREATE TABLE IF NOT EXISTS pending_registrations (
+  challenge_id UUID PRIMARY KEY,
+  email VARCHAR(255) UNIQUE NOT NULL,
+  password_hash TEXT NOT NULL,
+  registration JSONB NOT NULL,
+  code_hash TEXT NOT NULL,
+  attempts INT NOT NULL DEFAULT 0,
+  expires_at TIMESTAMPTZ NOT NULL
+)`);
   await ensureAccessSchema(pool);
   // Keep existing local databases compatible with the current reissuance flow.
   await pool.query(

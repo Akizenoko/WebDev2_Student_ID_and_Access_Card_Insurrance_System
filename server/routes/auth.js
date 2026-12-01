@@ -13,14 +13,7 @@ const otpSecret = () => process.env.JWT_SECRET + '-otp';
 const signToken = (user) =>
     jwt.sign({ id: user.id, role: user.role }, process.env.JWT_SECRET, { expiresIn: '2h' });
 
-async function startOtp(userId, email) {
-  const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
-  await pool.query('UPDATE email_otps SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL', [userId]);
-  await pool.query(
-    `INSERT INTO email_otps (user_id, code_hash, expires_at)
-     VALUES ($1, $2, NOW() + INTERVAL '5 minutes')`,
-    [userId, await bcrypt.hash(code, 10)]
-  );
+async function deliverOtp(email, code) {
   try {
     await sendOtpEmail(email, code);
   } catch (err) {
@@ -28,26 +21,21 @@ async function startOtp(userId, email) {
     console.error('OTP email delivery failed in development:', err.message);
     console.log(`[DEV] OTP for ${email}: ${code}`);
   }
-  return {
-    otpRequired: true,
-    challenge: jwt.sign({ uid: userId, purpose: 'otp' }, otpSecret(), { expiresIn: '10m' }),
-    email: email.replace(/^(.).*(@.*)$/, '$1***$2'),
-  };
 }
 
-async function getFullUser(userId) {
-    const { rows } = await pool.query(
+async function getFullUser(userId, db = pool) {
+    const { rows } = await db.query(
         'SELECT id, email, role, is_active FROM users WHERE id = $1', [userId]
     );
     const user = rows[0];
     if (!user) return null;
 
     const table = user.role === 'student' ? 'student_profiles' : 'admin_profiles';
-    const p = await pool.query(`SELECT * FROM ${table} WHERE user_id = $1`, [user.id]);
+    const p = await db.query(`SELECT * FROM ${table} WHERE user_id = $1`, [user.id]);
 
     let photoUrl = '/assets/Arle.png';
     if (user.role === 'student' && p.rows[0]) {
-        const photoRes = await pool.query(`
+        const photoRes = await db.query(`
             SELECT uf.storage_path
             FROM applications a
             JOIN uploaded_files uf ON uf.id = a.photo_file_id
@@ -71,6 +59,55 @@ async function getFullUser(userId) {
     };
 }
 
+async function verifyRegistration(id, code, res) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query(
+      'SELECT * FROM pending_registrations WHERE challenge_id = $1 AND expires_at > clock_timestamp() FOR UPDATE', [id]);
+    const pending = rows[0];
+    if (!pending || pending.attempts >= 5) {
+      await client.query('ROLLBACK');
+      return pending
+        ? res.status(429).json({ message: 'Too many attempts. Please register again.' })
+        : res.status(401).json({ message: 'Code expired or already used. Please register again.' });
+    }
+    if (!(await bcrypt.compare(code, pending.code_hash))) {
+      await client.query('UPDATE pending_registrations SET attempts = attempts + 1 WHERE challenge_id = $1', [id]);
+      await client.query('COMMIT');
+      return res.status(401).json({ message: 'Incorrect code' });
+    }
+
+    const form = pending.registration;
+    //roles are hardcoded for the student
+    const user = await client.query(
+      `INSERT INTO users (email, password_hash, role) VALUES ($1, $2, 'student') RETURNING id, role`,
+      [pending.email, pending.password_hash]);
+    const userId = user.rows[0].id;
+    const cor = await client.query(
+      `INSERT INTO uploaded_files (uploaded_by, kind, storage_path, media_type, original_name)
+       VALUES ($1, 'cor', $2, $3, 'COR registration document') RETURNING id`,
+      [userId, form.cor_image, form.media_type]);
+    await client.query(
+      `INSERT INTO student_profiles (user_id, student_number, first_name, middle_name, last_name, program, year_level, college, cor_file_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [userId, form.student_number, form.first_name, form.middle_name, form.last_name, form.program,
+        form.year_level, form.college, cor.rows[0].id]);
+    await client.query('DELETE FROM pending_registrations WHERE challenge_id = $1', [id]);
+    const session = { ...(await getFullUser(userId, client)), token: signToken(user.rows[0]) };
+    await client.query('COMMIT');
+    return res.json(session);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    if (err.code === '23505') {     //this is unique violations if the user exists then it will like basta di pwede ganun logic na yun
+      return res.status(409).json({ message: 'Email or student number is already registered' });
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 router.post('/verify-otp', async (req, res) => {
   try {
     const { challenge, code } = req.body;
@@ -79,7 +116,8 @@ router.post('/verify-otp', async (req, res) => {
     }
     let payload;
     try { payload = jwt.verify(challenge, otpSecret()); }
-    catch { return res.status(401).json({ message: 'Verification expired. Please log in again.' }); }
+    catch { return res.status(401).json({ message: 'Verification expired. Please start again.' }); }
+    if (payload.purpose === 'registration') return await verifyRegistration(payload.id, code, res);
     if (payload.purpose !== 'otp') return res.status(401).json({ message: 'Invalid request' });
 
     const { rows } = await pool.query(
@@ -179,38 +217,39 @@ if (cleanMiddle && cleanMiddle.length > 100) {
     const corBytes = Buffer.from(corMatch[2], 'base64');
     if (corBytes.length === 0 || corBytes.length > 2 * 1024 * 1024) return res.status(413).json({ message: 'COR image must be 2 MB or smaller' });
 
-    const client = await pool.connect();
     try {
-        const hash = await bcrypt.hash(password, 10);
-        await client.query('BEGIN');
-            
-            //roles are hardcoded for the student 
-        const u = await client.query(
-            `INSERT INTO users (email, password_hash, role) VALUES ($1, $2, 'student') RETURNING id, role`,
-            [cleanEmail.trim().toLowerCase(), hash]
+        const existing = await pool.query(
+          `SELECT 1 FROM users WHERE email = $1
+           UNION ALL SELECT 1 FROM student_profiles WHERE student_number = $2 LIMIT 1`,
+          [cleanEmail, cleanStudentNo]
         );
-        const cor = await client.query(
-          `INSERT INTO uploaded_files (uploaded_by, kind, storage_path, media_type, original_name)
-           VALUES ($1, 'cor', $2, $3, 'COR registration document') RETURNING id`,
-          [u.rows[0].id, cor_image, corMatch[1]]
-        );
-        await client.query(
-          `INSERT INTO student_profiles (user_id, student_number, first_name, middle_name, last_name, program, year_level, college, cor_file_id)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-          [u.rows[0].id, cleanStudentNo, first_name.trim(), cleanMiddle, last_name.trim(), program || 'Undecided', year_level || '1st Year', cleanCollege, cor.rows[0].id]
-        );
-        await client.query('COMMIT');
+        if (existing.rowCount) return res.status(409).json({ message: 'Email or student number is already registered' });
 
-        res.status(201).json(await startOtp(u.rows[0].id, cleanEmail));
+        const id = crypto.randomUUID();
+        const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+        const registration = {
+          student_number: cleanStudentNo, first_name: first_name.trim(), middle_name: cleanMiddle,
+          last_name: last_name.trim(), program: program || 'Undecided', year_level: year_level || '1st Year',
+          college: cleanCollege, cor_image, media_type: corMatch[1],
+        };
+        await pool.query('DELETE FROM pending_registrations WHERE expires_at <= NOW()');
+        await pool.query(
+          `INSERT INTO pending_registrations (challenge_id, email, password_hash, registration, code_hash, expires_at)
+           VALUES ($1, $2, $3, $4, $5, NOW() + INTERVAL '5 minutes')
+           ON CONFLICT (email) DO UPDATE SET challenge_id = EXCLUDED.challenge_id,
+             password_hash = EXCLUDED.password_hash, registration = EXCLUDED.registration,
+             code_hash = EXCLUDED.code_hash, expires_at = EXCLUDED.expires_at, attempts = 0`,
+          [id, cleanEmail, await bcrypt.hash(password, 10), registration, await bcrypt.hash(code, 10)]
+        );
+        await deliverOtp(cleanEmail, code);
+        res.status(202).json({
+          otpRequired: true,
+          challenge: jwt.sign({ id, purpose: 'registration' }, otpSecret(), { expiresIn: '5m' }),
+          email: cleanEmail.replace(/^(.).*(@.*)$/, '$1***$2'),
+        });
     } catch (err) {
-        await client.query('ROLLBACK');
-        if (err.code === '23505') {     //this is unique violations if the user exists then it will like basta di pwede ganun logic na yun
-            return res.status(409).json({ message: 'Email or student number is already registered' });
-        }
         console.error(err);
         res.status(500).json({ message: 'Server error' });
-    } finally {
-        client.release();
     }
 });
 
