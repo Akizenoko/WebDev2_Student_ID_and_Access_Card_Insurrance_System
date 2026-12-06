@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import Arle from '../assets/Arle.png';
 import wmsulogo from '../assets/wmsulogo.png';
 import { api } from '../services/api';
@@ -7,7 +7,6 @@ function ProfileModal({
   isOpen,
   onClose,
   currentUser,
-  onOpenSwitchUser,
   onRequestLogout,
   onViewCard
 }) {
@@ -49,6 +48,11 @@ function ProfileModal({
   const activeCard = Array.isArray(cards)
     ? cards.find((c) => c && c.status === 'active') || cards[0] || null
     : null;
+
+  const photoPath = currentUser?.profile?.photo_url || activeCard?.photo?.storage_path;
+  const avatarSrc = !isStudent
+    ? Arle
+    : (photoPath ? (photoPath.startsWith('/assets/Arle.png') ? Arle : photoPath) : Arle);
 
   const fullName = isStudent
     ? [profile?.first_name, profile?.middle_name, profile?.last_name].filter(Boolean).join(' ') || 'Student User'
@@ -140,7 +144,7 @@ function ProfileModal({
               }}
             >
               <img
-                src={Arle}
+                src={avatarSrc}
                 alt="Profile"
                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}
               />
@@ -479,22 +483,6 @@ function ProfileModal({
         {/* Modal Footer with Actions */}
         <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', gap: '10px' }}>
-            {onOpenSwitchUser && (
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => {
-                  onClose();
-                  onOpenSwitchUser();
-                }}
-                style={{ fontSize: '0.85rem', padding: '8px 16px' }}
-                title="Switch to another user account"
-              >
-                <i className="fa-solid fa-users" style={{ marginRight: '6px' }}></i>
-                Switch User
-              </button>
-            )}
-
             {onRequestLogout && (
               <button
                 type="button"

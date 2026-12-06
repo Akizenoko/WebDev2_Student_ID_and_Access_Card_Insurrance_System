@@ -1,12 +1,10 @@
-import React from 'react';
-
 function LogoutConfirmModal({ isOpen, onClose, onConfirm, currentUser }) {
   if (!isOpen) return null;
 
   const isStudent = currentUser?.role === 'student';
   const profile = currentUser?.profile;
   const displayName = isStudent
-    ? [profile?.first_name, profile?.last_name].filter(Boolean).join(' ') || 'Student'
+    ? [profile?.first_name, profile?.middle_name, profile?.last_name].filter(Boolean).join(' ') || 'Student'
     : 'Admin Officer';
 
   return (

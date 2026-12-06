@@ -1,16 +1,31 @@
-# React + Vite
+# WMSU Student ID and Access Card System
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Web portal for student ID applications, validation, card handover, and campus access. Each student receives one university ID that also serves as their access card.
 
-Currently, two official plugins are available:
+## How the process works
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+1. **Register:** Enter student and college details, choose a degree program, upload a current COR image, and verify a @wmsu.edu.ph email with an OTP. Login uses email and password without an OTP.
+2. **UPRESS photo:** After email verification, active admins and validators receive a photo request notification. Newly registered students must visit UPRESS for staff to capture their official ID photo. The dashboard stays locked until it is saved.
+3. **Apply:** Submit a new ID or renewal. The New ID application uses the saved UPRESS photo. The system blocks duplicate or overlapping requests. Lost or damaged cards use the reissuance form and require supporting documents.
+4. **Review:** An administrator or validator checks the application and COR, then moves the request through review. Rejection and correction decisions require a written reason.
+5. **Prepare for pickup:** Staff marks the request ready. The student receives a notification that says **Ready for Pickup**.
+6. **Release the ID:** At handover, staff taps the blank card on the RFID reader. The card UID is saved to the student's ID record.
+7. **Request activation:** The student requests access activation from **My card**. The request notifies administrators and validators.
+8. **Confirm pickup and activate:** Staff selects the requested card, sets access status to active, and taps that same physical ID on the reader. The UID must match the one saved at release. The server rejects activation without a matching tap or pending request.
+9. **Use campus access:** Scans are checked against card status, activation, validity, facility status, and the card's facility permissions. Attempts are logged.
 
-## React Compiler
+## Staff tools
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+- Application queue filters: status, college, year level, and submission date range.
+- Card registry filters: college, year level, and card status.
+- CSV application export filters: college, status, request type, and date range.
+- Reports include application submissions today, using the Asia/Manila calendar date.
+- Administrators can create validator accounts from **Accounts**. Use a work email, employee number, office, and a password of at least 12 characters.
 
-## Expanding the ESLint configuration
+## Current scope
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+- Email OTP verifies registration. Login OTP is not enabled.
+- The portal currently uses its light appearance; there is no light/dark mode switch.
+- The RFID reader interface expects a reader that types the card UID into the focused field.
+
+See [database/README.md](database/README.md) for database setup, role permissions, detailed lifecycle rules, and manual QA steps.
