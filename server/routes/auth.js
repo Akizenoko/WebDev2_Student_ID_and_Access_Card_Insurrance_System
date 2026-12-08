@@ -251,7 +251,7 @@ if (cleanMiddle && cleanMiddle.length > 100) {
         try {
           await sendOtpEmail(cleanEmail, code);
         } catch (err) {
-          console.error('OTP email delivery failed:', err.message);
+          console.error('OTP email delivery failed:', err);
           await pool.query('DELETE FROM pending_registrations WHERE challenge_id = $1', [id]);
           return res.status(503).json({ message: 'We could not send the verification email. Please try again.' });
         }

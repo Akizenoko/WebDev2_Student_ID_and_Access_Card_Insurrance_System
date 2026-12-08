@@ -3,11 +3,20 @@ import pg from 'pg';
 
 const { Pool } = pg;
 
+const dbUrl = process.env.DATABASE_URL || '';
+const sslDisabled =
+  process.env.DB_SSL === 'false' || process.env.PGSSLMODE === 'disable';
+const urlRequiresSsl =
+  /[?&]sslmode=(require|verify-ca|verify-full)\b/i.test(dbUrl) ||
+  /\.render\.com\b/i.test(dbUrl);
 const sslEnabled =
-  process.env.DB_SSL === 'true' || process.env.PGSSLMODE === 'require';
+  !sslDisabled &&
+  (process.env.DB_SSL === 'true' ||
+    process.env.PGSSLMODE === 'require' ||
+    urlRequiresSsl);
 
-const poolConfig = process.env.DATABASE_URL
-  ? { connectionString: process.env.DATABASE_URL }
+const poolConfig = dbUrl
+  ? { connectionString: dbUrl }
   : {
       host: process.env.DB_HOST || process.env.PGHOST,
       port: process.env.DB_PORT

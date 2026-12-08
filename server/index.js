@@ -17,6 +17,8 @@ import { ensureAccessSchema } from './db/accessSchema.js';
 import 'dotenv/config';
 import { requireAuth } from './middleware/auth.js';
 import pool from './db/pool.js';
+import { seedDatabase } from './db/seed.js';
+import { verifyMailer } from './mailer.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -40,8 +42,28 @@ app.use('/api/facilities', requireAuth, facilityRoutes);
 app.use('/api/access', requireAuth, accessRoutes);
 app.use('/api/revalidation', requireAuth, revalidationRoutes);
 
-app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+app.get('/api/health', async (req, res) => {
+  const mailerConfigured = Boolean(
+    process.env.EMAIL_USER?.trim() &&
+      process.env.EMAIL_APP_PASSWORD?.replace(/\s+/g, '')
+  );
+  try {
+    await pool.query('SELECT 1');
+    res.json({
+      status: 'ok',
+      db: 'connected',
+      mailerConfigured,
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err) {
+    console.error('Health check DB error:', err.message);
+    res.status(500).json({
+      status: 'error',
+      db: 'disconnected',
+      mailerConfigured,
+      timestamp: new Date().toISOString(),
+    });
+  }
 });
 
 app.use(express.static(distPath));
@@ -59,6 +81,9 @@ async function start() {
   const schemaPath = path.resolve(__dirname, '../database/schema.sql');
   const schemaSql = await readFile(schemaPath, 'utf8');
   await pool.query(schemaSql);
+  if (process.env.AUTO_SEED !== 'false') {
+    await seedDatabase(pool);
+  }
 
   await pool.query(`CREATE TABLE IF NOT EXISTS pending_registrations (
   challenge_id UUID PRIMARY KEY,
@@ -109,6 +134,7 @@ async function start() {
   `);
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server listening on http://0.0.0.0:${PORT}`);
+    void verifyMailer();
   });
 }
 
