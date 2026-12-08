@@ -8,6 +8,7 @@
     "client": "vite",
     "server": "node server/index.js",
     "db:clean": "node server/db/clean.js",
+    "db:setup": "node server/db/setup.js",
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview"
