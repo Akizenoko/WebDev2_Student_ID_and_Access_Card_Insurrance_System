@@ -18,7 +18,7 @@ import 'dotenv/config';
 import { requireAuth } from './middleware/auth.js';
 import pool from './db/pool.js';
 import { seedDatabase } from './db/seed.js';
-import { verifyMailer } from './mailer.js';
+import { getMailerConfig, verifyMailer } from './mailer.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -43,16 +43,14 @@ app.use('/api/access', requireAuth, accessRoutes);
 app.use('/api/revalidation', requireAuth, revalidationRoutes);
 
 app.get('/api/health', async (req, res) => {
-  const mailerConfigured = Boolean(
-    process.env.EMAIL_USER?.trim() &&
-      process.env.EMAIL_APP_PASSWORD?.replace(/\s+/g, '')
-  );
+  const { configured: mailerConfigured, mode: mailerMode } = getMailerConfig();
   try {
     await pool.query('SELECT 1');
     res.json({
       status: 'ok',
       db: 'connected',
       mailerConfigured,
+      mailerMode,
       timestamp: new Date().toISOString(),
     });
   } catch (err) {
@@ -61,6 +59,7 @@ app.get('/api/health', async (req, res) => {
       status: 'error',
       db: 'disconnected',
       mailerConfigured,
+      mailerMode,
       timestamp: new Date().toISOString(),
     });
   }
