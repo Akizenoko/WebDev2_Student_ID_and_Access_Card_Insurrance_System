@@ -282,6 +282,14 @@ ALTER TABLE reissuance_requests ADD COLUMN IF NOT EXISTS verification_status VAR
 ALTER TABLE reissuance_requests ADD COLUMN IF NOT EXISTS verified_by INT REFERENCES users(id) ON DELETE SET NULL;
 ALTER TABLE reissuance_requests ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
 ALTER TABLE reissuance_requests ADD COLUMN IF NOT EXISTS verification_remarks TEXT;
+ALTER TABLE reissuance_requests ADD COLUMN IF NOT EXISTS target_program VARCHAR(120);
+ALTER TABLE reissuance_requests ADD COLUMN IF NOT EXISTS target_year_level VARCHAR(30);
+ALTER TABLE reissuance_requests ADD COLUMN IF NOT EXISTS shift_cor_file_id INT REFERENCES uploaded_files(id);
+ALTER TABLE reissuance_requests ADD COLUMN IF NOT EXISTS photo_choice VARCHAR(10) NOT NULL DEFAULT 'new'
+  CHECK (photo_choice IN ('old', 'new'));
+CREATE UNIQUE INDEX IF NOT EXISTS reissuance_official_receipt_unique
+  ON reissuance_requests (UPPER(BTRIM(payment_reference)))
+  WHERE payment_reference IS NOT NULL AND LEFT(UPPER(BTRIM(payment_reference)), 3) = 'OR-';
 
 -- Semester reassurance / revalidation records.
 CREATE TABLE IF NOT EXISTS revalidations (

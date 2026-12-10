@@ -45,7 +45,7 @@ export default function StaffPhotoCapture({ applicationId, studentId, onSaved })
       const file = await api.uploadFile({ kind: 'id_photo', storage_path: preview, original_name: `UPRESS-${applicationId || studentId}.jpg` });
       if (studentId) {
         const signature = await api.uploadFile({ kind: 'signature', storage_path: signatureRef.current.toDataURL('image/png'), original_name: `UPRESS-signature-${studentId}.png` });
-        await api.saveStudentCapture(studentId, file.id, signature.id);
+        await api.saveStudentCapture(studentId, applicationId, file.id, signature.id);
       } else await api.setApplicationPhoto(applicationId, file.id);
       onSaved?.();
     } catch (err) { setError(err.message || 'Unable to save the photo.'); }

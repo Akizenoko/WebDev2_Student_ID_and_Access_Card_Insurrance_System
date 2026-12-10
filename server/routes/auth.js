@@ -356,7 +356,11 @@ router.post('/me/cor', requireAuth, async (req, res) => {
   try {
     const file = await pool.query("SELECT id FROM uploaded_files WHERE id=$1 AND uploaded_by=$2 AND kind='cor'", [fileId, req.user.id]);
     if (!file.rowCount) return res.status(400).json({ message: 'Invalid COR upload.' });
-    const result = await pool.query(`UPDATE student_profiles sp SET cor_file_id=$1 WHERE sp.user_id=$2 AND EXISTS (SELECT 1 FROM applications a WHERE a.student_id=sp.id AND a.status='needs_correction') RETURNING sp.id`, [fileId, req.user.id]);
+    const shift = await pool.query(`UPDATE reissuance_requests rr SET shift_cor_file_id=$1, proof_file_id=$1
+      FROM applications a JOIN student_profiles sp ON sp.id=a.student_id
+      WHERE rr.application_id=a.id AND sp.user_id=$2 AND a.status='needs_correction'
+        AND rr.reason ILIKE '%ladderization%' RETURNING sp.id`, [fileId, req.user.id]);
+    const result = shift.rowCount ? shift : await pool.query(`UPDATE student_profiles sp SET cor_file_id=$1 WHERE sp.user_id=$2 AND EXISTS (SELECT 1 FROM applications a WHERE a.student_id=sp.id AND a.status='needs_correction' AND a.type='New ID') RETURNING sp.id`, [fileId, req.user.id]);
     if (!result.rowCount) return res.status(409).json({ message: 'A COR correction is not currently requested.' });
     await pool.query(`INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details) VALUES ($1, 'cor_reuploaded', 'student', $2, '{}'::jsonb)`, [req.user.id, result.rows[0].id]);
     res.json({ ok: true });
@@ -381,12 +385,15 @@ router.patch('/students/:id/signature', requireAuth, async (req, res) => {
 router.get('/students/awaiting-photo', requireAuth, async (req, res) => {
   if (!['admin', 'validator'].includes(req.user.role)) return res.status(403).json({ message: 'UPRESS staff access required' });
   try {
-    const { rows } = await pool.query(`SELECT sp.id, sp.student_number, sp.first_name, sp.last_name, sp.college, sp.program, sp.year_level, sp.guardian_name, sp.guardian_phone, sp.guardian_relationship, sp.photo_schedule_at, sp.photo_details_confirmed_at, u.email
+    const { rows } = await pool.query(`SELECT sp.id, a.id AS application_id, sp.student_number, sp.first_name, sp.last_name, sp.college, sp.program, sp.year_level, sp.guardian_name, sp.guardian_phone, sp.guardian_relationship, sp.photo_schedule_at, sp.photo_details_confirmed_at, u.email, rr.reason AS reissue_reason, rr.target_program, rr.target_year_level
       FROM student_profiles sp JOIN users u ON u.id = sp.user_id
-      WHERE sp.photo_file_id IS NULL AND u.is_active = TRUE
-        AND EXISTS (SELECT 1 FROM applications a WHERE a.student_id = sp.id AND a.type = 'New ID' AND a.status = 'processing')
-        AND NOT EXISTS (SELECT 1 FROM cards c WHERE c.student_id = sp.id)
-      ORDER BY u.created_at ASC`);
+      JOIN applications a ON a.student_id=sp.id AND a.status='processing' AND a.photo_file_id IS NULL
+      LEFT JOIN reissuance_requests rr ON rr.application_id=a.id
+      WHERE u.is_active = TRUE AND (
+        (a.type='New ID' AND NOT EXISTS (SELECT 1 FROM cards c WHERE c.student_id=sp.id)) OR
+        (a.type='Replacement' AND rr.photo_choice='new' AND (rr.reason NOT ILIKE '%lost%' AND rr.reason NOT ILIKE '%stolen%' OR rr.verification_status='verified'))
+      )
+      ORDER BY a.submitted_at ASC`);
     res.json(rows);
   } catch (err) { console.error(err); res.status(500).json({ message: 'Could not load photo queue' }); }
 });
@@ -402,7 +409,7 @@ router.patch('/students/:id/photo', requireAuth, async (req, res) => {
     const { rows } = await pool.query(`UPDATE student_profiles sp SET photo_file_id = $1
       WHERE sp.id = $2 AND sp.photo_file_id IS NULL
         AND sp.photo_details_confirmed_at IS NOT NULL AND sp.photo_schedule_at IS NOT NULL
-        AND EXISTS (SELECT 1 FROM applications a WHERE a.student_id = sp.id AND a.type = 'New ID' AND a.status = 'processing')
+        AND EXISTS (SELECT 1 FROM applications a LEFT JOIN reissuance_requests rr ON rr.application_id=a.id WHERE a.student_id = sp.id AND a.status = 'processing' AND (a.type = 'New ID' OR (a.type='Replacement' AND rr.photo_choice='new' AND (rr.reason NOT ILIKE '%lost%' AND rr.reason NOT ILIKE '%stolen%' OR rr.verification_status='verified'))))
         AND NOT EXISTS (SELECT 1 FROM cards c WHERE c.student_id = sp.id)
       RETURNING sp.id, sp.photo_file_id`, [fileId, studentId]);
     if (!rows.length) return res.status(409).json({ message: 'Student already has a photo or an ID record' });
@@ -415,9 +422,10 @@ router.patch('/students/:id/photo', requireAuth, async (req, res) => {
 router.post('/students/:id/capture', requireAuth, async (req, res) => {
   if (!['admin', 'validator'].includes(req.user.role)) return res.status(403).json({ message: 'UPRESS staff access required' });
   const studentId = Number(req.params.id);
+  const applicationId = Number(req.body?.application_id);
   const photoId = Number(req.body?.photo_file_id);
   const signatureId = Number(req.body?.signature_file_id);
-  if (![studentId, photoId, signatureId].every(Number.isInteger)) return res.status(400).json({ message: 'Capture both the photo and signature.' });
+  if (![studentId, applicationId, photoId, signatureId].every(Number.isInteger)) return res.status(400).json({ message: 'Capture both the photo and signature.' });
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -425,18 +433,30 @@ router.post('/students/:id/capture', requireAuth, async (req, res) => {
     if (!files.rows.some(file => file.id === photoId && file.kind === 'id_photo') || !files.rows.some(file => file.id === signatureId && file.kind === 'signature')) {
       await client.query('ROLLBACK'); return res.status(400).json({ message: 'Photo and signature must be captured by UPRESS staff.' });
     }
+    const target = await client.query(`SELECT a.id, a.type, rr.reason FROM applications a
+      LEFT JOIN reissuance_requests rr ON rr.application_id=a.id
+      WHERE a.id=$1 AND a.student_id=$2 AND a.status='processing'
+        AND (a.type='New ID' OR (a.type='Replacement' AND rr.photo_choice='new' AND (rr.reason NOT ILIKE '%lost%' AND rr.reason NOT ILIKE '%stolen%' OR rr.verification_status='verified')))`, [applicationId, studentId]);
+    if (!target.rowCount) { await client.query('ROLLBACK'); return res.status(409).json({ message: 'This student is not waiting for an UPRESS photo capture.' }); }
     const profile = await client.query(`UPDATE student_profiles sp SET photo_file_id=$1, signature_file_id=$2
       WHERE sp.id=$3 AND sp.photo_details_confirmed_at IS NOT NULL AND sp.photo_schedule_at IS NOT NULL
-        AND EXISTS (SELECT 1 FROM applications a WHERE a.student_id=sp.id AND a.type='New ID' AND a.status='processing')
-        AND NOT EXISTS (SELECT 1 FROM cards c WHERE c.student_id=sp.id) RETURNING sp.id`, [photoId, signatureId, studentId]);
+        AND EXISTS (SELECT 1 FROM applications a LEFT JOIN reissuance_requests rr ON rr.application_id=a.id
+          WHERE a.id=$4 AND a.student_id=sp.id AND a.status='processing'
+            AND (a.type='New ID' OR (a.type='Replacement' AND rr.photo_choice='new' AND (rr.reason NOT ILIKE '%lost%' AND rr.reason NOT ILIKE '%stolen%' OR rr.verification_status='verified'))))
+        AND ($5::boolean OR NOT EXISTS (SELECT 1 FROM cards c WHERE c.student_id=sp.id)) RETURNING sp.id`, [photoId, signatureId, studentId, applicationId, target.rows[0].type === 'Replacement']);
     if (!profile.rowCount) { await client.query('ROLLBACK'); return res.status(409).json({ message: 'Student is not scheduled for an UPRESS photo capture.' }); }
-    const application = await client.query(`UPDATE applications SET photo_file_id=$1, status='ready', updated_at=NOW() WHERE student_id=$2 AND type='New ID' AND status='processing' RETURNING id, application_no`, [photoId, studentId]);
+    const application = await client.query(`UPDATE applications SET photo_file_id=$1, status='ready', updated_at=NOW() WHERE id=$2 AND student_id=$3 AND status='processing' RETURNING id, application_no`, [photoId, applicationId, studentId]);
     if (!application.rowCount) { await client.query('ROLLBACK'); return res.status(409).json({ message: 'The application is no longer waiting for photo capture.' }); }
     await client.query(`INSERT INTO status_history (application_id, from_status, to_status, changed_by, remarks) VALUES ($1, 'processing', 'ready', $2, 'UPRESS photo and signature captured')`, [application.rows[0].id, req.user.id]);
     await client.query(`INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details) VALUES ($1, 'application_status_changed', 'application', $2, $3::jsonb)`, [req.user.id, application.rows[0].id, JSON.stringify({ from: 'processing', to: 'ready', remarks: 'UPRESS photo and signature captured' })]);
     await client.query(`INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details) VALUES ($1, 'student_photo_signature_captured', 'student', $2, '{}'::jsonb)`, [req.user.id, studentId]);
     await client.query(`INSERT INTO notifications (user_id, application_id, message)
-      SELECT sp.user_id, $1, 'Your student ID is ready for pickup at UPRESS.' FROM student_profiles sp WHERE sp.id=$2`, [application.rows[0].id, studentId]);
+      SELECT sp.user_id, $1, CASE WHEN rr.target_program IS NOT NULL
+        THEN 'Your replacement ID showing ' || rr.target_program || ', 3rd Year, is ready. Claim it at UPRESS and surrender your old ACT card.'
+        WHEN rr.reason ~* '(lost|stolen|damaged|unreadable|wear|broken)'
+        THEN 'Your replacement ID is ready for pickup at UPRESS.'
+        ELSE 'Your student ID is ready for pickup at UPRESS.' END
+      FROM student_profiles sp LEFT JOIN reissuance_requests rr ON rr.application_id=$1 WHERE sp.id=$2`, [application.rows[0].id, studentId]);
     await client.query('COMMIT'); res.json({ student_id: studentId, photo_file_id: photoId, signature_file_id: signatureId });
   } catch (err) { await client.query('ROLLBACK'); console.error(err); res.status(500).json({ message: 'Could not save photo and signature.' }); }
   finally { client.release(); }
@@ -445,8 +465,9 @@ router.post('/students/:id/capture', requireAuth, async (req, res) => {
 router.patch('/students/:id/photo-schedule', requireAuth, async (req, res) => {
   if (!['admin', 'validator'].includes(req.user.role)) return res.status(403).json({ message: 'UPRESS staff access required' });
   const studentId = Number(req.params.id);
+  const applicationId = Number(req.body?.application_id);
   const schedule = new Date(req.body?.scheduled_at);
-  if (!Number.isInteger(studentId) || Number.isNaN(schedule.getTime()) || schedule <= new Date()) return res.status(400).json({ message: 'Choose a valid future photo appointment.' });
+  if (!Number.isInteger(studentId) || !Number.isInteger(applicationId) || Number.isNaN(schedule.getTime()) || schedule <= new Date()) return res.status(400).json({ message: 'Choose a valid future photo appointment.' });
   try {
     const { rows: rulesRows } = await pool.query('SELECT opens_at, closes_at, slot_minutes, max_students_per_slot FROM upress_schedule_rules WHERE id=1');
     const rules = rulesRows[0] || { opens_at: '08:00', closes_at: '17:00', slot_minutes: 15, max_students_per_slot: 10 };
@@ -463,11 +484,17 @@ router.patch('/students/:id/photo-schedule', requireAuth, async (req, res) => {
         AND FLOOR((EXTRACT(HOUR FROM photo_schedule_at AT TIME ZONE 'Asia/Manila') * 60 + EXTRACT(MINUTE FROM photo_schedule_at AT TIME ZONE 'Asia/Manila') - $5) / $3) = FLOOR(($4::numeric - $5) / $3)`, [studentId, schedule.toISOString(), rules.slot_minutes, localTime.minute, openMinute]);
     if (occupied.rows[0].count >= rules.max_students_per_slot) return res.status(409).json({ message: 'That UPRESS appointment slot is full. Choose another time.' });
     const result = await pool.query(`UPDATE student_profiles sp SET photo_schedule_at = $1, photo_details_confirmed_at = NOW()
-      WHERE sp.id = $2 AND EXISTS (SELECT 1 FROM applications a WHERE a.student_id = sp.id AND a.type = 'New ID' AND a.status = 'processing')
-      RETURNING sp.id, sp.photo_schedule_at`, [schedule.toISOString(), studentId]);
-    if (!result.rows.length) return res.status(409).json({ message: 'Approve the student registration before assigning a photo appointment.' });
-    await pool.query(`INSERT INTO notifications (user_id, message)
-      SELECT user_id, $1 FROM student_profiles WHERE id = $2`, [`Your details have been confirmed. Please proceed to UPRESS for your ID photo on ${schedule.toLocaleString('en-PH')}.`, studentId]);
+      WHERE sp.id = $2 AND EXISTS (SELECT 1 FROM applications a LEFT JOIN reissuance_requests rr ON rr.application_id=a.id
+        WHERE a.id=$3 AND a.student_id=sp.id AND a.status='processing'
+          AND (a.type='New ID' OR (a.type='Replacement' AND rr.photo_choice='new' AND (rr.reason NOT ILIKE '%lost%' AND rr.reason NOT ILIKE '%stolen%' OR rr.verification_status='verified'))))
+      RETURNING sp.id, sp.photo_schedule_at`, [schedule.toISOString(), studentId, applicationId]);
+    if (!result.rows.length) return res.status(409).json({ message: 'This application is not awaiting an UPRESS photo appointment.' });
+    const request = await pool.query(`SELECT rr.reason FROM applications a LEFT JOIN reissuance_requests rr ON rr.application_id=a.id WHERE a.id=$1`, [applicationId]);
+    const notice = /ladderization/i.test(request.rows[0]?.reason || '')
+      ? `Your program update was approved. Please proceed to UPRESS for your new photo and signature on ${schedule.toLocaleString('en-PH')}.`
+      : `Your details have been confirmed. Please proceed to UPRESS for your ID photo on ${schedule.toLocaleString('en-PH')}.`;
+    await pool.query(`INSERT INTO notifications (user_id, application_id, message)
+      SELECT user_id, $1, $2 FROM student_profiles WHERE id = $3`, [applicationId, notice, studentId]);
     res.json(result.rows[0]);
   } catch (err) { console.error(err); res.status(500).json({ message: 'Could not assign photo appointment' }); }
 });

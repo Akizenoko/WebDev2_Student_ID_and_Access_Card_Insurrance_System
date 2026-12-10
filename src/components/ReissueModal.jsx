@@ -18,6 +18,8 @@ function ReissueModal({ isOpen, onClose, currentUser, onSuccess, initialReason, 
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [photoChoice, setPhotoChoice] = useState('old');
+  const [confirmLost, setConfirmLost] = useState(false);
 
   const effectiveApps = applications.length > 0 ? applications : fetchedApps;
 
@@ -113,8 +115,9 @@ function ReissueModal({ isOpen, onClose, currentUser, onSuccess, initialReason, 
     }
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const isLost = /lost|stolen/i.test(formData.reason);
+
+  const submitRequest = async () => {
     setError('');
 
     if (activeReissueForSelectedCard) {
@@ -156,6 +159,7 @@ function ReissueModal({ isOpen, onClose, currentUser, onSuccess, initialReason, 
         reason: finalReason,
         fee_amount: Number(formData.fee_amount),
         proof_file_id: photoFileId,
+        photo_choice: photoChoice,
         user_id: currentUser?.id || 1,
       });
 
@@ -166,6 +170,12 @@ function ReissueModal({ isOpen, onClose, currentUser, onSuccess, initialReason, 
       setError(err.message || 'Failed to submit reissuance request');
       setSubmitting(false);
     }
+  };
+
+  const handleSubmit = async event => {
+    event.preventDefault();
+    if (isLost) { setConfirmLost(true); return; }
+    await submitRequest();
   };
 
   const isRenew = formData.reason.toLowerCase().includes('renew') || formData.reason.toLowerCase().includes('validation');
@@ -215,7 +225,9 @@ function ReissueModal({ isOpen, onClose, currentUser, onSuccess, initialReason, 
               </div>
             )}
 
-            <div className="form-group">
+            {!isRenew && <div className="form-group"><label className="form-label">Photo for replacement ID</label><div className="photo-choice"><label><input type="radio" name="lostPhotoChoice" checked={photoChoice === 'old'} onChange={() => setPhotoChoice('old')} /> Reuse my current photo</label><label><input type="radio" name="lostPhotoChoice" checked={photoChoice === 'new'} onChange={() => setPhotoChoice('new')} /> Take a new photo at UPRESS</label></div></div>}
+
+            {!isLost && <div className="form-group">
               <label className="form-label">
                 {isRenew ? 'Select Card to Renew' : 'Select Original Card to Replace'} <span className="required">*</span>
               </label>
@@ -252,7 +264,7 @@ function ReissueModal({ isOpen, onClose, currentUser, onSuccess, initialReason, 
                 </div>
               )}
               <span className="form-hint">Maps to REISSURANCE REQUEST.original_card_id</span>
-            </div>
+            </div>}
 
             <div className="form-group">
               <label className="form-label">
@@ -261,7 +273,7 @@ function ReissueModal({ isOpen, onClose, currentUser, onSuccess, initialReason, 
               <select
                 className="form-select"
                 value={formData.reason}
-                onChange={e => setFormData({ ...formData, reason: e.target.value })}
+                onChange={e => setFormData({ ...formData, reason: e.target.value, proof_url: '' })}
               >
                 <option value="Card Renewal (Validation is over)" disabled={!isSelectedCardExpired}>
                   {isSelectedCardExpired
@@ -358,7 +370,7 @@ function ReissueModal({ isOpen, onClose, currentUser, onSuccess, initialReason, 
 
             <div style={{ background: isRenew ? 'rgba(59, 130, 246, 0.1)' : 'rgba(239, 68, 68, 0.1)', border: `1px solid ${isRenew ? 'rgba(59, 130, 246, 0.25)' : 'rgba(239, 68, 68, 0.25)'}`, padding: '12px 14px', borderRadius: '10px', fontSize: '0.82rem', color: isRenew ? '#93c5fd' : '#fca5a5' }}>
               <i className={`fa-solid ${isRenew ? 'fa-arrows-rotate' : 'fa-triangle-exclamation'}`} style={{ marginRight: '6px' }}></i>
-              <strong>Process Note:</strong> {isRenew ? 'Submitting this renewal request will flag the expired card in the CARDS table and generate a linked Renewal application in APPLICATIONS for university processing and card re-validation.' : 'Submitting this request will automatically update the status of the selected card to Lost/Damaged in the CARDS table and create a new linked record in APPLICATIONS for processing.'}
+              <strong>Process Note:</strong> {isRenew ? 'Submitting this renewal request will flag the expired card in the CARDS table and generate a linked Renewal application in APPLICATIONS for university processing and card re-validation.' : isLost ? 'Your card and RFID access will be frozen as soon as you confirm. Bring a sealed Affidavit of Loss from the College of Law and ₱150 cash to UPRESS.' : 'Submit this request with a clear photo of the damaged card for staff review.'}
             </div>
 
           </div>
@@ -379,6 +391,7 @@ function ReissueModal({ isOpen, onClose, currentUser, onSuccess, initialReason, 
           </div>
         </form>
       </div>
+      {confirmLost && <div className="dialog-backdrop" onMouseDown={event => { event.stopPropagation(); if (event.target === event.currentTarget) setConfirmLost(false); }} onClick={event => event.stopPropagation()}><section className="request-dialog" onMouseDown={event => event.stopPropagation()}><div className="dialog-header"><h2>Confirm lost ID</h2><button type="button" className="dialog-close" onClick={() => setConfirmLost(false)}>×</button></div><p>Your current ID and RFID access will be frozen immediately. No affidavit upload is needed now.</p><ol><li>Get a sealed Affidavit of Loss from the College of Law.</li><li>Bring the sealed affidavit and ₱150 cash to UPRESS.</li></ol>{error && <div className="auth-error" role="alert">{error}</div>}<div className="dialog-actions"><button type="button" className="button button-secondary" onClick={() => setConfirmLost(false)}>Go back</button><button type="button" className="button button-primary" disabled={submitting} onClick={submitRequest}>{submitting ? 'Submitting…' : 'Confirm and freeze ID'}</button></div></section></div>}
     </div>
   );
 }

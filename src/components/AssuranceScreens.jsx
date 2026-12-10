@@ -302,11 +302,15 @@ export function LossReports({ staff }) {
   const [reports, setReports] = useState([]);
   const [verify, setVerify] = useState(null);
   const [remarks, setRemarks] = useState('');
+  const [counterConfirmed, setCounterConfirmed] = useState(false);
+  const [orNumber, setOrNumber] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [showAll, setShowAll] = useState(false);
   const isLoss = report => /lost|stolen/i.test(report.reason || '');
-  const visible = staff ? reports : reports.filter(isLoss);
+  const isDamaged = report => /damaged|unreadable|wear|broken/i.test(report.reason || '');
+  const needsCounterCheck = report => isLoss(report) || isDamaged(report);
+  const visible = staff ? reports : reports.filter(needsCounterCheck);
   const pager = usePaged(visible);
   const load = useCallback(async () => {
     try {
@@ -317,22 +321,22 @@ export function LossReports({ staff }) {
   const decide = async event => {
     event.preventDefault(); setError(''); setNotice('');
     try {
-      await api.verifyLossReport(verify.report.id, { decision: verify.decision, remarks });
-      setVerify(null); setRemarks(''); setNotice('Lost-ID report decision saved.'); await load();
+      await api.verifyLossReport(verify.report.id, { decision: verify.decision, remarks, counter_confirmed: counterConfirmed, or_number: orNumber });
+      setVerify(null); setRemarks(''); setCounterConfirmed(false); setOrNumber(''); setNotice(verify.decision === 'verified' && needsCounterCheck(verify.report) ? `${isLoss(verify.report) ? 'Affidavit' : 'Damaged ID'} & payment verified (OR: ${orNumber.trim().toUpperCase()}).` : 'Replacement report decision saved.'); await load();
     } catch (err) { setError(err.message); }
   };
   return <>
     <ErrorLine error={error} />{notice && <div className="portal-notice">{notice}<button onClick={() => setNotice('')}>Dismiss</button></div>}
-    <Section kicker="LOSS & REPLACEMENT" title={staff ? 'Lost-ID reports' : 'My loss and replacement reports'} actions={staff && <button className="button button-compact" onClick={() => setShowAll(current => !current)}>{showAll ? 'Show pending only' : 'Show reviewed reports'}</button>}>
-      <div className="application-list">{pager.items.map(r => <Row key={r.id} cells={[{ strong: `${r.student?.first_name} ${r.student?.last_name}`, sub: r.student?.student_number }, { strong: r.original_card_number, sub: r.application?.application_no }, { strong: r.reason, sub: r.date_lost ? `Lost ${date(r.date_lost)}` : '' }, { strong: label(r.verification_status), sub: r.verified_by_email || '' }, { strong: r.payment_reference || 'No payment reference' }]}>
-        <div className="inline-actions">{r.proof_path && <a className="text-button" href={r.proof_path} target="_blank" rel="noreferrer">Affidavit</a>}{staff && <>
-          <button className="button button-compact" onClick={() => setVerify({ report: r, decision: 'verified' })}>Verify</button>
-          <button className="button button-danger-quiet" onClick={() => setVerify({ report: r, decision: 'rejected' })}>Reject</button>
+    <Section kicker="LOSS & REPLACEMENT" title={staff ? 'Replacement verification queue' : 'My loss and replacement reports'} actions={staff && <button className="button button-compact" onClick={() => setShowAll(current => !current)}>{showAll ? 'Show pending only' : 'Show reviewed reports'}</button>}>
+      <div className="application-list">{pager.items.map(r => <Row key={r.id} cells={[{ strong: `${r.student?.first_name} ${r.student?.last_name}`, sub: r.student?.student_number }, { strong: r.original_card_number, sub: r.application?.application_no }, { strong: r.reason, sub: r.date_lost ? `Lost ${date(r.date_lost)}` : '' }, { strong: label(r.verification_status), sub: r.verified_by_email || '' }, { strong: needsCounterCheck(r) ? r.payment_reference || '₱150 cash at UPRESS' : r.payment_reference || 'No payment reference', sub: needsCounterCheck(r) ? (r.payment_reference ? `${isLoss(r) ? 'Affidavit' : 'Damaged ID'} & payment verified` : isLoss(r) ? 'Bring sealed affidavit and cash' : 'Bring damaged ID and cash') : '' }]}>
+        <div className="inline-actions">{r.proof_path && <a className="text-button" href={r.proof_path} target="_blank" rel="noreferrer">{isLoss(r) ? 'Affidavit' : 'Damage photo'}</a>}{staff && r.verification_status !== 'verified' && <>
+          <button className="button button-compact" onClick={() => { setCounterConfirmed(false); setOrNumber(''); setVerify({ report: r, decision: 'verified' }); }}>Verify</button>
+          <button className="button button-danger-quiet" onClick={() => { setCounterConfirmed(false); setOrNumber(''); setVerify({ report: r, decision: 'rejected' }); }}>Reject</button>
         </>}</div>
       </Row>)}</div>
       <Pagination {...pager} onPage={pager.setPage} />
     </Section>
-    {verify && <div className="dialog-backdrop" onMouseDown={() => setVerify(null)}><form className="request-dialog" onMouseDown={e => e.stopPropagation()} onSubmit={decide}><div className="dialog-header"><div><p className="kicker">LOSS REPORT REVIEW</p><h2>{verify.decision === 'verified' ? 'Verify this report?' : 'Reject this report?'}</h2></div><button type="button" className="dialog-close" onClick={() => setVerify(null)}>×</button></div><p className="muted">Verifying suspends the old card credential immediately. The replacement still moves through the application queue.</p><ErrorLine error={error} /><label className="input-group"><span>Review remarks</span><textarea rows="3" value={remarks} onChange={e => setRemarks(e.target.value)} placeholder="Add a note for the record" /></label><div className="dialog-actions"><button type="button" className="button button-secondary" onClick={() => setVerify(null)}>Cancel</button><button className={`button ${verify.decision === 'verified' ? 'button-primary' : 'button-danger'}`}>Save decision</button></div></form></div>}
+    {verify && <div className="dialog-backdrop" onMouseDown={() => setVerify(null)}><form className="request-dialog" onMouseDown={e => e.stopPropagation()} onSubmit={decide}><div className="dialog-header"><div><p className="kicker">REPLACEMENT COUNTER REVIEW</p><h2>{verify.decision === 'verified' ? 'Verify this report?' : 'Reject this report?'}</h2></div><button type="button" className="dialog-close" onClick={() => setVerify(null)}>×</button></div><p className="muted">{verify.decision === 'verified' && needsCounterCheck(verify.report) ? isLoss(verify.report) ? 'At UPRESS, inspect the sealed Affidavit of Loss and collect ₱150 cash.' : 'At UPRESS, inspect the damaged physical ID against the uploaded photo and collect ₱150 cash.' : 'Review the supporting report and record the decision.'}</p><ErrorLine error={error} />{verify.decision === 'verified' && needsCounterCheck(verify.report) && <label className="input-group"><span>Cashier-issued Official Receipt number <em>Required</em></span><input value={orNumber} onChange={e => setOrNumber(e.target.value.toUpperCase())} placeholder="OR-2026-0453" pattern="OR-[0-9]{4}-[0-9]{3,}" required /></label>}{verify.decision === 'verified' && needsCounterCheck(verify.report) && <label className="input-group"><span><input type="checkbox" checked={counterConfirmed} onChange={e => setCounterConfirmed(e.target.checked)} required /> {isLoss(verify.report) ? 'I inspected the sealed affidavit and collected ₱150 cash at the counter.' : 'I inspected the damaged ID and uploaded photo, and collected ₱150 cash at the counter.'}</span></label>}<label className="input-group"><span>Review remarks</span><textarea rows="3" value={remarks} onChange={e => setRemarks(e.target.value)} placeholder="Counter notes" /></label><div className="dialog-actions"><button type="button" className="button button-secondary" onClick={() => setVerify(null)}>Cancel</button><button className={`button ${verify.decision === 'verified' ? 'button-primary' : 'button-danger'}`}>Save decision</button></div></form></div>}
   </>;
 }
 

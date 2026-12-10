@@ -94,13 +94,13 @@ export const api = {
     return data;
   },
 
-  async saveStudentCapture(id, photo_file_id, signature_file_id) {
-    return apiJson(`/auth/students/${id}/capture`, 'POST', { photo_file_id, signature_file_id });
+  async saveStudentCapture(id, application_id, photo_file_id, signature_file_id) {
+    return apiJson(`/auth/students/${id}/capture`, 'POST', { application_id, photo_file_id, signature_file_id });
   },
 
-  async scheduleStudentPhoto(id, scheduled_at) {
+  async scheduleStudentPhoto(id, scheduled_at, application_id) {
     const res = await fetch(`${API_BASE}/auth/students/${id}/photo-schedule`, {
-      method: 'PATCH', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ scheduled_at }),
+      method: 'PATCH', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ scheduled_at, application_id }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.message || 'Could not schedule photo appointment');
@@ -177,11 +177,11 @@ export const api = {
     return result;
   },
 
-  updateApplicationStatus: async (id, status, remarks, rfid_uid) => {
+  updateApplicationStatus: async (id, status, remarks, rfid_uid, old_card_surrendered) => {
     const res = await fetch(`${API_BASE}/applications/${id}/status`, {
       method: 'PATCH',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ status, remarks, rfid_uid }),
+      body: JSON.stringify({ status, remarks, rfid_uid, old_card_surrendered }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
