@@ -88,17 +88,35 @@ router.get('/', async (req, res) => {
 
 // POST /api/reissuance
 router.post('/', async (req, res) => {
-    const { original_card_id, reason, proof_file_id, photo_choice = 'new', target_program, target_year_level,
+    let { original_card_id, reason, proof_file_id, photo_choice = 'new', target_program, target_year_level,
       date_lost, circumstances, payment_reference, payment_file_id } = req.body;
-  const isLoss = /lost|stolen/i.test(String(reason || ''));
+  const hasLostDate = typeof date_lost === 'string' && date_lost.trim() !== '';
+  if (hasLostDate && !/lost|stolen/i.test(String(reason || ''))) reason = 'Lost physical ID';
+  const isLoss = /lost|stolen/i.test(String(reason || '')) || hasLostDate;
   const isDamage = /damaged|unreadable|wear|broken/i.test(String(reason || ''));
   const requiresCounterVerification = isLoss || isDamage;
   const isShift = /program shift|ladderization/i.test(String(reason || ''));
   const fee_amount = 150.00; 
   const student_id = req.user.role === 'student' ? req.user.profileId : req.body.student_id;
 
-  if (!student_id || !original_card_id || !reason || (!proof_file_id && !isLoss)) {
-    return res.status(400).json({ message: 'Card and reason are required; attach the supporting document when required.' });
+  if (!student_id) return res.status(400).json({ message: 'Could not identify the student account for this request.' });
+  if (isLoss && !original_card_id) {
+    const activeCard = await pool.query(
+      `SELECT id FROM cards WHERE student_id = $1 AND status = 'active'
+       ORDER BY created_at DESC LIMIT 1`, [Number(student_id)]
+    );
+    original_card_id = activeCard.rows[0]?.id;
+  }
+  if (!reason) return res.status(400).json({ message: 'Choose Lost physical ID or Stolen ID.' });
+  if (!original_card_id) return res.status(400).json({ message: 'No active card was found to freeze. Contact UPRESS for help.' });
+  if (!proof_file_id && !isLoss) return res.status(400).json({ message: 'Upload the required damage photo or new COR before submitting.' });
+  if (isLoss) {
+    const parsedLostDate = typeof date_lost === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date_lost)
+      ? new Date(`${date_lost}T00:00:00.000Z`) : null;
+    const validLostDate = parsedLostDate && !Number.isNaN(parsedLostDate.getTime())
+      && parsedLostDate.toISOString().slice(0, 10) === date_lost
+      && date_lost <= new Date().toISOString().slice(0, 10);
+    if (!validLostDate) return res.status(400).json({ message: 'Enter a valid date the ID was lost. The date cannot be in the future.' });
   }
   if (!['old', 'new'].includes(photo_choice)) return res.status(400).json({ message: 'Choose whether to reuse the current photo or take a new one' });
   if (isShift && (!['BS Information Technology', 'BS Computer Science'].includes(target_program) || target_year_level !== '3rd Year')) return res.status(400).json({ message: 'Choose BS Information Technology or BS Computer Science for 3rd Year.' });
@@ -298,7 +316,7 @@ router.post('/', async (req, res) => {
           target_program, target_year_level, shift_cor_file_id, photo_choice)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
       [Number(original_card_id), appId, reason, Number(fee_amount) || 150.00, proof_file_id ? Number(proof_file_id) : null,
-        null, circumstances?.trim() || null,
+        isLoss ? date_lost : null, circumstances?.trim() || null,
         payment_reference?.trim() || null, payment_file_id ? Number(payment_file_id) : null,
         isShift ? target_program : null, isShift ? target_year_level : null, isShift ? Number(proof_file_id) : null, photo_choice]
     );

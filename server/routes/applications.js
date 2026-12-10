@@ -430,6 +430,14 @@ router.patch('/:id/status', requireRole('admin', 'validator'), async (req, res) 
     }
     const oldStatus = appRes.rows[0].status;
 
+    // Photo capture may already move Processing applications to Ready. If a
+    // staff queue is stale and repeats that action, acknowledge it without
+    // duplicating status history or pickup notifications.
+    if (oldStatus === status && status === 'ready') {
+      await client.query('COMMIT');
+      return res.json({ id: appId, status: oldStatus, unchanged: true });
+    }
+
     if (!ALLOWED_NEXT[oldStatus]?.includes(status)) {
       await client.query('ROLLBACK');
       return res.status(409).json({ message: `Cannot move from ${oldStatus} to ${status}` });
