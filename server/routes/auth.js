@@ -315,7 +315,7 @@ router.patch('/me/signature', requireAuth, async (req, res) => {
 router.get('/students/awaiting-photo', requireAuth, async (req, res) => {
   if (!['admin', 'validator'].includes(req.user.role)) return res.status(403).json({ message: 'UPRESS staff access required' });
   try {
-    const { rows } = await pool.query(`SELECT sp.id, sp.student_number, sp.first_name, sp.last_name, sp.photo_schedule_at, u.email
+    const { rows } = await pool.query(`SELECT sp.id, sp.student_number, sp.first_name, sp.last_name, sp.college, sp.program, sp.year_level, sp.guardian_name, sp.guardian_phone, sp.photo_schedule_at, sp.photo_details_confirmed_at, u.email
       FROM student_profiles sp JOIN users u ON u.id = sp.user_id
       WHERE sp.photo_file_id IS NULL AND u.is_active = TRUE
         AND EXISTS (SELECT 1 FROM applications a WHERE a.student_id = sp.id AND a.type = 'New ID' AND a.status = 'processing')
@@ -335,6 +335,7 @@ router.patch('/students/:id/photo', requireAuth, async (req, res) => {
     if (!photo.rows.length) return res.status(400).json({ message: 'Capture an official UPRESS photo first' });
     const { rows } = await pool.query(`UPDATE student_profiles sp SET photo_file_id = $1
       WHERE sp.id = $2 AND sp.photo_file_id IS NULL
+        AND sp.photo_details_confirmed_at IS NOT NULL AND sp.photo_schedule_at IS NOT NULL
         AND EXISTS (SELECT 1 FROM applications a WHERE a.student_id = sp.id AND a.type = 'New ID' AND a.status = 'processing')
         AND NOT EXISTS (SELECT 1 FROM cards c WHERE c.student_id = sp.id)
       RETURNING sp.id, sp.photo_file_id`, [fileId, studentId]);
@@ -351,12 +352,12 @@ router.patch('/students/:id/photo-schedule', requireAuth, async (req, res) => {
   const schedule = new Date(req.body?.scheduled_at);
   if (!Number.isInteger(studentId) || Number.isNaN(schedule.getTime()) || schedule <= new Date()) return res.status(400).json({ message: 'Choose a valid future photo appointment.' });
   try {
-    const result = await pool.query(`UPDATE student_profiles sp SET photo_schedule_at = $1
+    const result = await pool.query(`UPDATE student_profiles sp SET photo_schedule_at = $1, photo_details_confirmed_at = NOW()
       WHERE sp.id = $2 AND EXISTS (SELECT 1 FROM applications a WHERE a.student_id = sp.id AND a.type = 'New ID' AND a.status = 'processing')
       RETURNING sp.id, sp.photo_schedule_at`, [schedule.toISOString(), studentId]);
     if (!result.rows.length) return res.status(409).json({ message: 'Approve the student registration before assigning a photo appointment.' });
     await pool.query(`INSERT INTO notifications (user_id, message)
-      SELECT user_id, $1 FROM student_profiles WHERE id = $2`, [`Your UPRESS ID photo appointment is scheduled for ${schedule.toLocaleString('en-PH')}.`, studentId]);
+      SELECT user_id, $1 FROM student_profiles WHERE id = $2`, [`Your details have been confirmed. Please proceed to UPRESS for your ID photo on ${schedule.toLocaleString('en-PH')}.`, studentId]);
     res.json(result.rows[0]);
   } catch (err) { console.error(err); res.status(500).json({ message: 'Could not assign photo appointment' }); }
 });
