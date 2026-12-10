@@ -292,5 +292,4 @@ feat: add RFID card handover and access scanning
 ### Migration reminder
 
 For an existing local database, restart the backend (which runs `server/db/accessSchema.js`) or run `psql -U postgres -d student_id_db -f database/migrate.sql`. Recreating the database is not required.
- test
- 
+ test again
