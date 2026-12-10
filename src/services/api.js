@@ -87,6 +87,15 @@ export const api = {
     return data;
   },
 
+  async scheduleStudentPhoto(id, scheduled_at) {
+    const res = await fetch(`${API_BASE}/auth/students/${id}/photo-schedule`, {
+      method: 'PATCH', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ scheduled_at }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || 'Could not schedule photo appointment');
+    return data;
+  },
+
   async createValidator(data) {
     const res = await fetch(`${API_BASE}/auth/staff`, {
       method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(data),
@@ -299,6 +308,15 @@ export const api = {
     });
     const result = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(result.message || 'File upload failed');
+    return result;
+  },
+
+  async saveMySignature(file_id) {
+    const res = await fetch(`${API_BASE}/auth/me/signature`, {
+      method: 'PATCH', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ file_id }),
+    });
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(result.message || 'Could not save signature');
     return result;
   },
 
