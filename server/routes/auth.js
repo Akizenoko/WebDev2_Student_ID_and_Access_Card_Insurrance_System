@@ -255,24 +255,23 @@ if (cleanMiddle && cleanMiddle.length > 100) {
              code_hash = EXCLUDED.code_hash, expires_at = EXCLUDED.expires_at, attempts = 0`,
           [id, cleanEmail, await bcrypt.hash(password, 10), registration, await bcrypt.hash(code, 10)]
         );
-        let demoFallback = false;
+        let emailFallback = false;
         try {
           await sendOtpEmail(cleanEmail, code);
         } catch (err) {
           console.error('OTP email delivery failed:', err);
-          const allowDemoFallback = process.env.DEMO_OTP_FALLBACK === 'true'
-            && process.env.NODE_ENV?.toLowerCase() !== 'production';
-          if (!allowDemoFallback) {
+          const allowOtpFallback = process.env.ALLOW_OTP_FALLBACK === 'true';
+          if (!allowOtpFallback) {
             await pool.query('DELETE FROM pending_registrations WHERE challenge_id = $1', [id]);
             return res.status(503).json({ message: 'We could not send the verification email. Please try again.' });
           }
-          demoFallback = true;
+          emailFallback = true;
         }
         res.status(202).json({
           otpRequired: true,
           challenge: jwt.sign({ id, purpose: 'registration' }, otpSecret(), { expiresIn: '5m' }),
           email: cleanEmail.replace(/^(.).*(@.*)$/, '$1***$2'),
-          ...(demoFallback ? { deliveryMode: 'demo-fallback', fallbackCode: code } : {}),
+          ...(emailFallback ? { emailFallback: true, devOtp: code } : {}),
         });
     } catch (err) {
         console.error(err);

@@ -7,12 +7,14 @@ import './style/portal.css';
 import './style/photo-gate.css';
 import './style/upress-capture.css';
 import StaffSetup from './components/StaffSetup';
+import LogoutConfirmModal from './components/LogoutConfirmModal';
 
 export default function App() {
   const [user, setUser] = useState(null);
   const [ready, setReady] = useState(false);
   const [checkingPhoto, setCheckingPhoto] = useState(false);
   const [photoError, setPhotoError] = useState('');
+  const [logoutOpen, setLogoutOpen] = useState(false);
 
   useEffect(() => {
     const saved = localStorage.getItem('wmsu_auth_user');
@@ -36,6 +38,7 @@ export default function App() {
 
   const signIn = (nextUser) => { localStorage.setItem('wmsu_auth_user', JSON.stringify(nextUser)); setUser(nextUser); };
   const signOut = () => { localStorage.removeItem('wmsu_auth_user'); setUser(null); };
+  const requestSignOut = () => setLogoutOpen(true);
 
   const photoGate = user?.role === 'student' && user.profile?.photo_required === true;
   useEffect(() => {
@@ -70,5 +73,5 @@ export default function App() {
   };
 
   if (!ready) return <div className="app-loading">Loading secure portal…</div>;
-  return user ? <><div inert={photoGate || user.setupRequired}><PortalDashboard user={user} onSignOut={signOut} /></div>{photoGate && <PhotoGate checking={checkingPhoto} error={photoError} onCheck={checkPhoto} onSignOut={signOut} />}{user.setupRequired && <StaffSetup user={user} onComplete={signIn} onSignOut={signOut} />}</> : <AuthPortal onSignIn={signIn} />;
+  return user ? <><div inert={photoGate || user.setupRequired}><PortalDashboard user={user} onSignOut={signOut} /></div>{photoGate && <PhotoGate checking={checkingPhoto} error={photoError} onCheck={checkPhoto} onSignOut={requestSignOut} />}{user.setupRequired && <StaffSetup user={user} onComplete={signIn} onSignOut={requestSignOut} />}<LogoutConfirmModal isOpen={logoutOpen} currentUser={user} onClose={() => setLogoutOpen(false)} onConfirm={signOut} /></> : <AuthPortal onSignIn={signIn} />;
 }

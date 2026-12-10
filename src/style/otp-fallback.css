@@ -29,3 +29,33 @@
 .otp-demo-fallback .button {
   justify-self: start;
 }
+
+.registration-step-heading {
+  margin: 0 0 16px;
+}
+
+.registration-step-heading h3 {
+  margin: 2px 0 5px;
+  color: #173d31;
+  font-size: 1.1rem;
+}
+
+.registration-step-heading > p:last-child {
+  margin: 0;
+  color: #65736d;
+  font-size: .88rem;
+  line-height: 1.45;
+}
+
+.registration-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+@media (max-width: 420px) {
+  .registration-actions > .button {
+    padding-inline: 12px;
+    font-size: .85rem;
+  }
+}
