@@ -95,6 +95,10 @@ async function start() {
 )`);
   await ensureAccessSchema(pool);
   await pool.query('ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS photo_file_id INT REFERENCES uploaded_files(id)');
+  await pool.query('ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS guardian_name VARCHAR(150)');
+  await pool.query('ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS guardian_phone VARCHAR(40)');
+  await pool.query('ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS signature_file_id INT REFERENCES uploaded_files(id)');
+  await pool.query('ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS photo_schedule_at TIMESTAMPTZ');
   // Keep existing local databases compatible with the current reissuance flow.
   await pool.query(
     'ALTER TABLE reissuance_requests ADD COLUMN IF NOT EXISTS proof_file_id INT REFERENCES uploaded_files(id)'

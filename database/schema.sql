@@ -18,7 +18,9 @@ CREATE TABLE IF NOT EXISTS student_profiles (
   middle_name VARCHAR(100),
   last_name VARCHAR(100) NOT NULL,
   program VARCHAR(100) NOT NULL DEFAULT 'Undecided',
-  year_level VARCHAR(20) NOT NULL DEFAULT '1st Year'
+  year_level VARCHAR(20) NOT NULL DEFAULT '1st Year',
+  guardian_name VARCHAR(150),
+  guardian_phone VARCHAR(40)
 );
 
 CREATE TABLE IF NOT EXISTS admin_profiles (
@@ -42,6 +44,10 @@ CREATE TABLE IF NOT EXISTS uploaded_files (
 ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS college VARCHAR(150);
 ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS cor_file_id INT REFERENCES uploaded_files(id);
 ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS photo_file_id INT REFERENCES uploaded_files(id);
+ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS guardian_name VARCHAR(150);
+ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS guardian_phone VARCHAR(40);
+ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS signature_file_id INT REFERENCES uploaded_files(id);
+ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS photo_schedule_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS applications (
   id SERIAL PRIMARY KEY,

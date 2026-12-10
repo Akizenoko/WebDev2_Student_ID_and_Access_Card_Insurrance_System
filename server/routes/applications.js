@@ -20,6 +20,10 @@ const FULL_APPLICATION_QUERY = `
     sp.college,
     sp.cor_file_id,
     sp.year_level,
+    sp.guardian_name,
+    sp.guardian_phone,
+    sp.signature_file_id,
+    sp.photo_schedule_at,
     su.email       AS student_email,
     ap.id          AS admin_prof_id,
     ap.employee_no,
@@ -102,6 +106,10 @@ function shapeApplication(row) {
         media_type: row.cor_media_type,
       } : null,
       year_level:     row.year_level,
+      guardian_name:  row.guardian_name,
+      guardian_phone: row.guardian_phone,
+      signature_file_id: row.signature_file_id,
+      photo_schedule_at: row.photo_schedule_at,
       email:          row.student_email,
     } : null,
     assignedAdmin: row.admin_prof_id ? {
@@ -424,6 +432,13 @@ router.patch('/:id/status', requireRole('admin', 'validator'), async (req, res) 
       await client.query('ROLLBACK');
       return res.status(409).json({ message: 'Capture an official UPRESS photo before marking this application ready' });
     }
+    if (['ready', 'released'].includes(status) && appRes.rows[0].type === 'New ID') {
+      const signature = await client.query('SELECT signature_file_id FROM student_profiles WHERE id = $1', [appRes.rows[0].student_id]);
+      if (!signature.rows[0]?.signature_file_id) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ message: 'The student must submit a signature image before the ID back can be produced.' });
+      }
+    }
 
     let uid = null;
     if (status === 'released') {
@@ -531,6 +546,16 @@ router.patch('/:id/status', requireRole('admin', 'validator'), async (req, res) 
           [cardId, req.user.id]
         );
       }
+    }
+
+    if (status === 'processing' && oldStatus === 'submitted') {
+      const recipient = await client.query(
+        `SELECT sp.user_id FROM applications a JOIN student_profiles sp ON sp.id = a.student_id WHERE a.id = $1`, [appId]
+      );
+      if (recipient.rows[0]) await client.query(
+        `INSERT INTO notifications (user_id, application_id, message) VALUES ($1, $2, $3)`,
+        [recipient.rows[0].user_id, appId, 'Your registration details are approved. UPRESS will schedule your ID photo appointment.']
+      );
     }
 
     if (status === 'ready') {

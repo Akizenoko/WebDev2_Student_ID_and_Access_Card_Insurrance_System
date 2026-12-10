@@ -66,7 +66,7 @@ router.get('/', async (req, res) => {
       `SELECT
          c.*,
          sp.student_number, sp.first_name, sp.middle_name, sp.last_name, sp.program, sp.year_level,
-         sp.college,
+         sp.college, sp.guardian_name, sp.guardian_phone,
          a.application_no, a.type AS application_type,
          CASE
            WHEN a.type = 'Access Card' THEN 'Access Card'
@@ -74,6 +74,7 @@ router.get('/', async (req, res) => {
            ELSE 'Student ID'
          END AS card_type,
          uf.storage_path, uf.media_type
+         , sig.storage_path AS signature_storage_path
        FROM cards c
        LEFT JOIN student_profiles sp ON sp.id = c.student_id
        LEFT JOIN applications a      ON a.id  = c.application_id
@@ -81,6 +82,7 @@ router.get('/', async (req, res) => {
        LEFT JOIN cards orig_c        ON orig_c.id = rr.original_card_id
        LEFT JOIN applications orig_a ON orig_a.id = orig_c.application_id
        LEFT JOIN uploaded_files uf   ON uf.id = a.photo_file_id
+       LEFT JOIN uploaded_files sig  ON sig.id = sp.signature_file_id
        ${where}
        ORDER BY c.issue_date DESC`,
       values
@@ -107,6 +109,9 @@ router.get('/', async (req, res) => {
         program:        r.program,
         college:        r.college,
         year_level:     r.year_level,
+        guardian_name:  r.guardian_name,
+        guardian_phone: r.guardian_phone,
+        signature_url:  r.signature_storage_path,
       },
       application: r.application_no ? {
         application_no: r.application_no,
@@ -131,7 +136,7 @@ router.get('/:id', async (req, res) => {
       `SELECT
          c.*,
          sp.student_number, sp.first_name, sp.middle_name, sp.last_name, sp.program, sp.year_level,
-         sp.college,
+         sp.college, sp.guardian_name, sp.guardian_phone,
          a.application_no, a.type AS application_type,
          CASE
            WHEN a.type = 'Access Card' THEN 'Access Card'
@@ -139,6 +144,7 @@ router.get('/:id', async (req, res) => {
            ELSE 'Student ID'
          END AS card_type,
          uf.storage_path, uf.media_type
+         , sig.storage_path AS signature_storage_path
        FROM cards c
        LEFT JOIN student_profiles sp ON sp.id = c.student_id
        LEFT JOIN applications a      ON a.id  = c.application_id
@@ -146,6 +152,7 @@ router.get('/:id', async (req, res) => {
        LEFT JOIN cards orig_c        ON orig_c.id = rr.original_card_id
        LEFT JOIN applications orig_a ON orig_a.id = orig_c.application_id
        LEFT JOIN uploaded_files uf   ON uf.id = a.photo_file_id
+       LEFT JOIN uploaded_files sig  ON sig.id = sp.signature_file_id
        WHERE c.id = $1`,
       [Number(req.params.id)]
     );
@@ -174,6 +181,9 @@ router.get('/:id', async (req, res) => {
         program:        r.program,
         college:        r.college,
         year_level:     r.year_level,
+        guardian_name:  r.guardian_name,
+        guardian_phone: r.guardian_phone,
+        signature_url:  r.signature_storage_path,
       },
       application: r.application_no ? {
         application_no: r.application_no,

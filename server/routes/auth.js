@@ -41,13 +41,7 @@ async function getFullUser(userId, db = pool) {
         photoUrl = '/assets/Arle.png';
     }
 
-    let photoRequired = false;
-    if (user.role === 'student' && p.rows[0] && !p.rows[0].photo_file_id) {
-        const history = await db.query(`SELECT
-          EXISTS (SELECT 1 FROM applications WHERE student_id = $1 AND status != 'rejected') AS has_application,
-          EXISTS (SELECT 1 FROM cards WHERE student_id = $1) AS has_card`, [p.rows[0].id]);
-        photoRequired = !history.rows[0].has_application && !history.rows[0].has_card;
-    }
+    const photoRequired = false;
 
     return {
         id: user.id,
@@ -91,15 +85,24 @@ async function verifyRegistration(id, code, res) {
       `INSERT INTO uploaded_files (uploaded_by, kind, storage_path, media_type, original_name)
        VALUES ($1, 'cor', $2, $3, 'COR registration document') RETURNING id`,
       [userId, form.cor_image, form.media_type]);
-    await client.query(
-      `INSERT INTO student_profiles (user_id, student_number, first_name, middle_name, last_name, program, year_level, college, cor_file_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    const profile = await client.query(
+      `INSERT INTO student_profiles (user_id, student_number, first_name, middle_name, last_name, program, year_level, college, cor_file_id, guardian_name, guardian_phone)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
       [userId, form.student_number, form.first_name, form.middle_name, form.last_name, form.program,
-        form.year_level, form.college, cor.rows[0].id]);
+        form.year_level, form.college, cor.rows[0].id, form.guardian_name, form.guardian_phone]);
+    const profileId = profile.rows[0].id;
+    const appRes = await client.query(
+      `INSERT INTO applications (application_no, student_id, type, status)
+       VALUES ('TEMP', $1, 'New ID', 'submitted') RETURNING id`, [profileId]);
+    const applicationNo = `APP-${new Date().getFullYear()}-${String(appRes.rows[0].id).padStart(4, '0')}`;
+    await client.query('UPDATE applications SET application_no = $1 WHERE id = $2', [applicationNo, appRes.rows[0].id]);
     await client.query(
-      `INSERT INTO notifications (user_id, message)
-       SELECT id, $1 FROM users WHERE role IN ('admin', 'validator') AND is_active = TRUE`,
-      [`UPRESS photo request: ${form.first_name} ${form.last_name} (${form.student_number}) is waiting for an official ID photo.`]);
+      `INSERT INTO status_history (application_id, from_status, to_status, changed_by)
+       VALUES ($1, NULL, 'submitted', $2)`, [appRes.rows[0].id, userId]);
+    await client.query(
+      `INSERT INTO notifications (user_id, application_id, message)
+       SELECT id, $1, $2 FROM users WHERE role IN ('admin', 'validator') AND is_active = TRUE`,
+      [appRes.rows[0].id, `New student registration ${applicationNo} is waiting for information review.`]);
     await client.query('DELETE FROM pending_registrations WHERE challenge_id = $1', [id]);
     const session = { ...(await getFullUser(userId, client)), token: signToken(user.rows[0]) };
     await client.query('COMMIT');
@@ -184,9 +187,9 @@ router.post('/login', async (req, res) => {
 });
 
 router.post('/register', async (req, res) => {
-    const { email, password, student_number, first_name, middle_name, last_name, program, year_level, college, cor_image } = req.body;
+    const { email, password, student_number, first_name, middle_name, last_name, program, year_level, college, guardian_name, guardian_phone, cor_image } = req.body;
 
-        const required = [email, password, student_number, first_name, last_name];
+        const required = [email, password, student_number, first_name, last_name, guardian_name, guardian_phone];
     const optional = [middle_name, program, year_level, college];
     if (!required.every(v => typeof v === 'string') ||
         optional.some(v => v != null && typeof v !== 'string')) {
@@ -237,7 +240,7 @@ if (cleanMiddle && cleanMiddle.length > 100) {
         const registration = {
           student_number: cleanStudentNo, first_name: first_name.trim(), middle_name: cleanMiddle,
           last_name: last_name.trim(), program: program || 'Undecided', year_level: year_level || '1st Year',
-          college: cleanCollege, cor_image, media_type: corMatch[1],
+          college: cleanCollege, guardian_name: guardian_name.trim(), guardian_phone: guardian_phone.trim(), cor_image, media_type: corMatch[1],
         };
         await pool.query('DELETE FROM pending_registrations WHERE expires_at <= NOW()');
         await pool.query(
@@ -297,13 +300,25 @@ router.get('/me', requireAuth, async (req, res) => {
     res.json(user);
 });
 
+router.patch('/me/signature', requireAuth, async (req, res) => {
+  if (req.user.role !== 'student') return res.status(403).json({ message: 'Student access required' });
+  const fileId = Number(req.body?.file_id);
+  if (!Number.isInteger(fileId)) return res.status(400).json({ message: 'Upload your signature image first.' });
+  try {
+    const file = await pool.query("SELECT id FROM uploaded_files WHERE id = $1 AND uploaded_by = $2 AND kind = 'signature'", [fileId, req.user.id]);
+    if (!file.rows.length) return res.status(400).json({ message: 'Invalid signature image.' });
+    await pool.query('UPDATE student_profiles SET signature_file_id = $1 WHERE user_id = $2', [fileId, req.user.id]);
+    res.json({ signature_file_id: fileId });
+  } catch (err) { console.error(err); res.status(500).json({ message: 'Could not save signature image' }); }
+});
+
 router.get('/students/awaiting-photo', requireAuth, async (req, res) => {
   if (!['admin', 'validator'].includes(req.user.role)) return res.status(403).json({ message: 'UPRESS staff access required' });
   try {
-    const { rows } = await pool.query(`SELECT sp.id, sp.student_number, sp.first_name, sp.last_name, u.email
+    const { rows } = await pool.query(`SELECT sp.id, sp.student_number, sp.first_name, sp.last_name, sp.photo_schedule_at, u.email
       FROM student_profiles sp JOIN users u ON u.id = sp.user_id
       WHERE sp.photo_file_id IS NULL AND u.is_active = TRUE
-        AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.student_id = sp.id AND a.status != 'rejected')
+        AND EXISTS (SELECT 1 FROM applications a WHERE a.student_id = sp.id AND a.type = 'New ID' AND a.status = 'processing')
         AND NOT EXISTS (SELECT 1 FROM cards c WHERE c.student_id = sp.id)
       ORDER BY u.created_at ASC`);
     res.json(rows);
@@ -320,12 +335,30 @@ router.patch('/students/:id/photo', requireAuth, async (req, res) => {
     if (!photo.rows.length) return res.status(400).json({ message: 'Capture an official UPRESS photo first' });
     const { rows } = await pool.query(`UPDATE student_profiles sp SET photo_file_id = $1
       WHERE sp.id = $2 AND sp.photo_file_id IS NULL
-        AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.student_id = sp.id AND a.status != 'rejected')
+        AND EXISTS (SELECT 1 FROM applications a WHERE a.student_id = sp.id AND a.type = 'New ID' AND a.status = 'processing')
         AND NOT EXISTS (SELECT 1 FROM cards c WHERE c.student_id = sp.id)
       RETURNING sp.id, sp.photo_file_id`, [fileId, studentId]);
     if (!rows.length) return res.status(409).json({ message: 'Student already has a photo or an ID record' });
+    await pool.query(`UPDATE applications SET photo_file_id = $1, updated_at = NOW()
+      WHERE student_id = $2 AND type = 'New ID' AND status = 'processing'`, [fileId, studentId]);
     res.json(rows[0]);
   } catch (err) { console.error(err); res.status(500).json({ message: 'Could not save official photo' }); }
+});
+
+router.patch('/students/:id/photo-schedule', requireAuth, async (req, res) => {
+  if (!['admin', 'validator'].includes(req.user.role)) return res.status(403).json({ message: 'UPRESS staff access required' });
+  const studentId = Number(req.params.id);
+  const schedule = new Date(req.body?.scheduled_at);
+  if (!Number.isInteger(studentId) || Number.isNaN(schedule.getTime()) || schedule <= new Date()) return res.status(400).json({ message: 'Choose a valid future photo appointment.' });
+  try {
+    const result = await pool.query(`UPDATE student_profiles sp SET photo_schedule_at = $1
+      WHERE sp.id = $2 AND EXISTS (SELECT 1 FROM applications a WHERE a.student_id = sp.id AND a.type = 'New ID' AND a.status = 'processing')
+      RETURNING sp.id, sp.photo_schedule_at`, [schedule.toISOString(), studentId]);
+    if (!result.rows.length) return res.status(409).json({ message: 'Approve the student registration before assigning a photo appointment.' });
+    await pool.query(`INSERT INTO notifications (user_id, message)
+      SELECT user_id, $1 FROM student_profiles WHERE id = $2`, [`Your UPRESS ID photo appointment is scheduled for ${schedule.toLocaleString('en-PH')}.`, studentId]);
+    res.json(result.rows[0]);
+  } catch (err) { console.error(err); res.status(500).json({ message: 'Could not assign photo appointment' }); }
 });
 
 // GET /api/auth/users (admin only)
