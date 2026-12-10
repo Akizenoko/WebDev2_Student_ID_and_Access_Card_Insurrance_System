@@ -622,7 +622,11 @@ router.patch('/:id/photo', requireRole('admin', 'validator'), async (req, res) =
   try {
     const file = await pool.query('SELECT id FROM uploaded_files WHERE id = $1 AND uploaded_by = $2 AND kind = $3', [fileId, req.user.id, 'id_photo']);
     if (!file.rows.length) return res.status(400).json({ message: 'Capture a valid staff photo first' });
-    const updated = await pool.query('UPDATE applications SET photo_file_id = $1, updated_at = NOW() WHERE id = $2 RETURNING id', [fileId, appId]);
+    const updated = await pool.query(`UPDATE applications a SET photo_file_id = $1, updated_at = NOW()
+      WHERE a.id = $2 AND EXISTS (
+        SELECT 1 FROM student_profiles sp WHERE sp.id = a.student_id
+          AND sp.photo_details_confirmed_at IS NOT NULL AND sp.photo_schedule_at IS NOT NULL
+      ) RETURNING a.id`, [fileId, appId]);
     if (!updated.rows.length) return res.status(404).json({ message: 'Application not found' });
     const { rows } = await pool.query(`${FULL_APPLICATION_QUERY} WHERE a.id = $1`, [appId]);
     res.json(shapeApplication(rows[0]));
