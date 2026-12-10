@@ -16,7 +16,7 @@ const signToken = (user) =>
 
 async function getFullUser(userId, db = pool) {
     const { rows } = await db.query(
-        'SELECT id, email, role, is_active FROM users WHERE id = $1', [userId]
+        'SELECT id, email, role, is_active, must_change_password FROM users WHERE id = $1', [userId]
     );
     const user = rows[0];
     if (!user) return null;
@@ -49,6 +49,7 @@ async function getFullUser(userId, db = pool) {
         role: user.role,
         isActive: user.is_active,
         profile: p.rows[0] ? { ...p.rows[0], photo_url: photoUrl, photo_required: photoRequired } : null,
+        setupRequired: Boolean(user.must_change_password),
     };
 }
 
@@ -86,10 +87,10 @@ async function verifyRegistration(id, code, res) {
        VALUES ($1, 'cor', $2, $3, 'COR registration document') RETURNING id`,
       [userId, form.cor_image, form.media_type]);
     const profile = await client.query(
-      `INSERT INTO student_profiles (user_id, student_number, first_name, middle_name, last_name, program, year_level, college, cor_file_id, guardian_name, guardian_phone)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+      `INSERT INTO student_profiles (user_id, student_number, first_name, middle_name, last_name, program, year_level, college, cor_file_id, guardian_name, guardian_phone, guardian_relationship)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
       [userId, form.student_number, form.first_name, form.middle_name, form.last_name, form.program,
-        form.year_level, form.college, cor.rows[0].id, form.guardian_name, form.guardian_phone]);
+        form.year_level, form.college, cor.rows[0].id, form.guardian_name, form.guardian_phone, form.guardian_relationship]);
     const profileId = profile.rows[0].id;
     const appRes = await client.query(
       `INSERT INTO applications (application_no, student_id, type, status)
@@ -154,18 +155,21 @@ router.post('/verify-otp', async (req, res) => {
 
 router.post('/login', async (req, res) => {
     try {
-        const { email, password } = req.body;
+        const { email, identifier, password } = req.body;
+        const loginId = typeof (identifier || email) === 'string' ? (identifier || email).trim() : '';
 
-                if (typeof email !== 'string' || typeof password !== 'string') {
-            return res.status(400).json({ message: 'Email and password must be text' });
+        if (typeof (identifier || email) !== 'string' || typeof password !== 'string') {
+            return res.status(400).json({ message: 'Email or employee number and password must be text' });
         }
         
-        if (!email || !password) {
-            return res.status(400).json({ message: 'Email and password are required' });
+        if (!loginId || !password) {
+            return res.status(400).json({ message: 'Email or employee number and password are required' });
         }
 
         const { rows } = await pool.query(
-            'SELECT * FROM users WHERE email = $1', [email.trim().toLowerCase()]
+            `SELECT u.* FROM users u LEFT JOIN admin_profiles ap ON ap.user_id = u.id
+             WHERE LOWER(u.email) = LOWER($1) OR UPPER(ap.employee_no) = UPPER($1)
+             ORDER BY CASE WHEN LOWER(u.email) = LOWER($1) THEN 0 ELSE 1 END LIMIT 1`, [loginId]
         );
         const user = rows[0];
 
@@ -187,9 +191,9 @@ router.post('/login', async (req, res) => {
 });
 
 router.post('/register', async (req, res) => {
-    const { email, password, student_number, first_name, middle_name, last_name, program, year_level, college, guardian_name, guardian_phone, cor_image } = req.body;
+    const { email, password, student_number, first_name, middle_name, last_name, program, year_level, college, guardian_name, guardian_phone, guardian_relationship, cor_image } = req.body;
 
-        const required = [email, password, student_number, first_name, last_name, guardian_name, guardian_phone];
+        const required = [email, password, student_number, first_name, last_name, guardian_name, guardian_phone, guardian_relationship];
     const optional = [middle_name, program, year_level, college];
     if (!required.every(v => typeof v === 'string') ||
         optional.some(v => v != null && typeof v !== 'string')) {
@@ -240,7 +244,7 @@ if (cleanMiddle && cleanMiddle.length > 100) {
         const registration = {
           student_number: cleanStudentNo, first_name: first_name.trim(), middle_name: cleanMiddle,
           last_name: last_name.trim(), program: program || 'Undecided', year_level: year_level || '1st Year',
-          college: cleanCollege, guardian_name: guardian_name.trim(), guardian_phone: guardian_phone.trim(), cor_image, media_type: corMatch[1],
+          college: cleanCollege, guardian_name: guardian_name.trim(), guardian_phone: guardian_phone.trim(), guardian_relationship: guardian_relationship.trim(), cor_image, media_type: corMatch[1],
         };
         await pool.query('DELETE FROM pending_registrations WHERE expires_at <= NOW()');
         await pool.query(
@@ -270,23 +274,31 @@ if (cleanMiddle && cleanMiddle.length > 100) {
 });
 
 // Administrators provision validation officers; public registration can only create students.
-router.post('/staff', requireAuth, async (req, res) => {
+router.post('/staff/provision', requireAuth, async (req, res) => {
   if (req.user.role !== 'admin') return res.status(403).json({ message: 'Admin access required' });
-  const { email, password, employee_no, office = 'UPRESS Validation Desk' } = req.body;
-  if (![email, password, employee_no].every(v => typeof v === 'string' && v.trim())) return res.status(400).json({ message: 'Email, password, and employee number are required' });
-  if (password.length < 12 || password.length > 72) return res.status(400).json({ message: 'Staff password must be 12–72 characters' });
+  const { password, employee_no, office } = req.body || {};
+  if (![password, employee_no, office].every(v => typeof v === 'string' && v.trim())) return res.status(400).json({ message: 'Employee number, office, and temporary password are required' });
+  if (password.length < 8 || password.length > 72) return res.status(400).json({ message: 'Temporary password must be 8–72 characters' });
+  const client = await pool.connect();
   try {
-    const hash = await bcrypt.hash(password, 12);
-    const user = await pool.query(`INSERT INTO users (email, password_hash, role) VALUES ($1, $2, 'validator') RETURNING id, email, role`, [email.trim().toLowerCase(), hash]);
-    await pool.query('INSERT INTO admin_profiles (user_id, employee_no, office) VALUES ($1, $2, $3)', [user.rows[0].id, employee_no.trim(), office.trim().slice(0, 100)]);
-    res.status(201).json(user.rows[0]);
+    await client.query('BEGIN');
+    const user = await client.query(`INSERT INTO users (email, password_hash, role, must_change_password) VALUES (NULL, $1, 'validator', TRUE) RETURNING id, role`, [await bcrypt.hash(password, 12)]);
+    await client.query('INSERT INTO admin_profiles (user_id, employee_no, office) VALUES ($1, $2, $3)', [user.rows[0].id, employee_no.trim(), office.trim().slice(0, 100)]);
+    await client.query(`INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details) VALUES ($1, 'staff_account_created', 'user', $2, $3::jsonb)`, [req.user.id, user.rows[0].id, JSON.stringify({ employee_no: employee_no.trim(), office: office.trim() })]);
+    await client.query('COMMIT');
+    res.status(201).json({ ...user.rows[0], employee_no: employee_no.trim() });
   } catch (err) {
-    if (err.code === '23505') return res.status(409).json({ message: 'Email or employee number is already in use' });
-    console.error(err); res.status(500).json({ message: 'Server error' });
-  }
+    await client.query('ROLLBACK');
+    if (err.code === '23505') return res.status(409).json({ message: 'Employee number is already in use' });
+    console.error(err); res.status(500).json({ message: 'Could not create staff account' });
+  } finally { client.release(); }
 });
 
-// POST /api/auth/logout  — client calls this when ending the session
+router.post('/staff', requireAuth, (req, res) => {
+  if (req.user.role !== 'admin') return res.status(403).json({ message: 'Admin access required' });
+  return res.status(410).json({ message: 'Use the temporary-password staff provisioning workflow.' });
+});
+
 router.post('/logout', requireAuth, (req, res) => {
     // JWT is stateless; the client must discard its token.
     // This endpoint exists so the client can signal session-end
@@ -298,6 +310,31 @@ router.get('/me', requireAuth, async (req, res) => {
     const user = await getFullUser(req.user.id);
     if (!user) return res.status(404).json({ message: 'User not found' });
     res.json(user);
+});
+
+router.post('/me/complete-setup', requireAuth, async (req, res) => {
+  if (req.user.role !== 'validator' || !req.user.mustChangePassword) return res.status(400).json({ message: 'No staff setup is pending.' });
+  const fullName = typeof req.body?.full_name === 'string' ? req.body.full_name.trim() : '';
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const confirmation = typeof req.body?.confirm_password === 'string' ? req.body.confirm_password : '';
+  if (fullName.length < 2 || fullName.length > 180) return res.status(400).json({ message: 'Enter your full name.' });
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ message: 'Enter a valid active email address.' });
+  if (password.length < 8 || password.length > 72 || password !== confirmation) return res.status(400).json({ message: 'Passwords must match and be at least 8 characters.' });
+  try {
+    const prior = await pool.query('SELECT password_hash FROM users WHERE id=$1 AND must_change_password=TRUE', [req.user.id]);
+    if (!prior.rows.length) return res.status(409).json({ message: 'Staff setup has already been completed.' });
+    if (await bcrypt.compare(password, prior.rows[0].password_hash)) return res.status(400).json({ message: 'Choose a password different from your temporary password.' });
+    const result = await pool.query(`UPDATE users SET email=$1, password_hash=$2, must_change_password=FALSE WHERE id=$3 AND must_change_password=TRUE RETURNING id`, [email, await bcrypt.hash(password, 12), req.user.id]);
+    if (!result.rowCount) return res.status(409).json({ message: 'Staff setup has already been completed.' });
+    await pool.query('UPDATE admin_profiles SET full_name=$1 WHERE user_id=$2', [fullName, req.user.id]);
+    await pool.query(`INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details) VALUES ($1, 'staff_account_setup_completed', 'user', $1, $2::jsonb)`, [req.user.id, JSON.stringify({ email })]);
+    const current = await pool.query('SELECT id, role FROM users WHERE id=$1', [req.user.id]);
+    res.json({ ...(await getFullUser(req.user.id)), token: signToken(current.rows[0]) });
+  } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ message: 'That email address is already in use.' });
+    console.error(err); res.status(500).json({ message: 'Could not complete staff setup.' });
+  }
 });
 
 router.patch('/me/signature', requireAuth, async (req, res) => {
@@ -312,10 +349,39 @@ router.patch('/me/signature', requireAuth, async (req, res) => {
   } catch (err) { console.error(err); res.status(500).json({ message: 'Could not save signature image' }); }
 });
 
+router.post('/me/cor', requireAuth, async (req, res) => {
+  if (req.user.role !== 'student') return res.status(403).json({ message: 'Student access required.' });
+  const fileId = Number(req.body?.file_id);
+  if (!Number.isInteger(fileId)) return res.status(400).json({ message: 'Upload your replacement COR first.' });
+  try {
+    const file = await pool.query("SELECT id FROM uploaded_files WHERE id=$1 AND uploaded_by=$2 AND kind='cor'", [fileId, req.user.id]);
+    if (!file.rowCount) return res.status(400).json({ message: 'Invalid COR upload.' });
+    const result = await pool.query(`UPDATE student_profiles sp SET cor_file_id=$1 WHERE sp.user_id=$2 AND EXISTS (SELECT 1 FROM applications a WHERE a.student_id=sp.id AND a.status='needs_correction') RETURNING sp.id`, [fileId, req.user.id]);
+    if (!result.rowCount) return res.status(409).json({ message: 'A COR correction is not currently requested.' });
+    await pool.query(`INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details) VALUES ($1, 'cor_reuploaded', 'student', $2, '{}'::jsonb)`, [req.user.id, result.rows[0].id]);
+    res.json({ ok: true });
+  } catch (err) { console.error(err); res.status(500).json({ message: 'Could not update COR.' }); }
+});
+
+router.patch('/students/:id/signature', requireAuth, async (req, res) => {
+  if (!['admin', 'validator'].includes(req.user.role)) return res.status(403).json({ message: 'UPRESS staff access required' });
+  const studentId = Number(req.params.id);
+  const fileId = Number(req.body?.file_id);
+  if (!Number.isInteger(studentId) || !Number.isInteger(fileId)) return res.status(400).json({ message: 'Invalid student or signature image.' });
+  try {
+    const file = await pool.query("SELECT id FROM uploaded_files WHERE id=$1 AND uploaded_by=$2 AND kind='signature'", [fileId, req.user.id]);
+    if (!file.rowCount) return res.status(400).json({ message: 'Save the student signature image first.' });
+    const result = await pool.query('UPDATE student_profiles SET signature_file_id=$1 WHERE id=$2 RETURNING id, signature_file_id', [fileId, studentId]);
+    if (!result.rowCount) return res.status(404).json({ message: 'Student not found.' });
+    await pool.query(`INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details) VALUES ($1, 'student_signature_captured', 'student', $2, '{}'::jsonb)`, [req.user.id, studentId]);
+    res.json(result.rows[0]);
+  } catch (err) { console.error(err); res.status(500).json({ message: 'Could not save student signature.' }); }
+});
+
 router.get('/students/awaiting-photo', requireAuth, async (req, res) => {
   if (!['admin', 'validator'].includes(req.user.role)) return res.status(403).json({ message: 'UPRESS staff access required' });
   try {
-    const { rows } = await pool.query(`SELECT sp.id, sp.student_number, sp.first_name, sp.last_name, sp.college, sp.program, sp.year_level, sp.guardian_name, sp.guardian_phone, sp.photo_schedule_at, sp.photo_details_confirmed_at, u.email
+    const { rows } = await pool.query(`SELECT sp.id, sp.student_number, sp.first_name, sp.last_name, sp.college, sp.program, sp.year_level, sp.guardian_name, sp.guardian_phone, sp.guardian_relationship, sp.photo_schedule_at, sp.photo_details_confirmed_at, u.email
       FROM student_profiles sp JOIN users u ON u.id = sp.user_id
       WHERE sp.photo_file_id IS NULL AND u.is_active = TRUE
         AND EXISTS (SELECT 1 FROM applications a WHERE a.student_id = sp.id AND a.type = 'New ID' AND a.status = 'processing')
@@ -346,12 +412,56 @@ router.patch('/students/:id/photo', requireAuth, async (req, res) => {
   } catch (err) { console.error(err); res.status(500).json({ message: 'Could not save official photo' }); }
 });
 
+router.post('/students/:id/capture', requireAuth, async (req, res) => {
+  if (!['admin', 'validator'].includes(req.user.role)) return res.status(403).json({ message: 'UPRESS staff access required' });
+  const studentId = Number(req.params.id);
+  const photoId = Number(req.body?.photo_file_id);
+  const signatureId = Number(req.body?.signature_file_id);
+  if (![studentId, photoId, signatureId].every(Number.isInteger)) return res.status(400).json({ message: 'Capture both the photo and signature.' });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const files = await client.query(`SELECT id, kind FROM uploaded_files WHERE uploaded_by=$1 AND id = ANY($2::int[])`, [req.user.id, [photoId, signatureId]]);
+    if (!files.rows.some(file => file.id === photoId && file.kind === 'id_photo') || !files.rows.some(file => file.id === signatureId && file.kind === 'signature')) {
+      await client.query('ROLLBACK'); return res.status(400).json({ message: 'Photo and signature must be captured by UPRESS staff.' });
+    }
+    const profile = await client.query(`UPDATE student_profiles sp SET photo_file_id=$1, signature_file_id=$2
+      WHERE sp.id=$3 AND sp.photo_details_confirmed_at IS NOT NULL AND sp.photo_schedule_at IS NOT NULL
+        AND EXISTS (SELECT 1 FROM applications a WHERE a.student_id=sp.id AND a.type='New ID' AND a.status='processing')
+        AND NOT EXISTS (SELECT 1 FROM cards c WHERE c.student_id=sp.id) RETURNING sp.id`, [photoId, signatureId, studentId]);
+    if (!profile.rowCount) { await client.query('ROLLBACK'); return res.status(409).json({ message: 'Student is not scheduled for an UPRESS photo capture.' }); }
+    const application = await client.query(`UPDATE applications SET photo_file_id=$1, status='ready', updated_at=NOW() WHERE student_id=$2 AND type='New ID' AND status='processing' RETURNING id, application_no`, [photoId, studentId]);
+    if (!application.rowCount) { await client.query('ROLLBACK'); return res.status(409).json({ message: 'The application is no longer waiting for photo capture.' }); }
+    await client.query(`INSERT INTO status_history (application_id, from_status, to_status, changed_by, remarks) VALUES ($1, 'processing', 'ready', $2, 'UPRESS photo and signature captured')`, [application.rows[0].id, req.user.id]);
+    await client.query(`INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details) VALUES ($1, 'application_status_changed', 'application', $2, $3::jsonb)`, [req.user.id, application.rows[0].id, JSON.stringify({ from: 'processing', to: 'ready', remarks: 'UPRESS photo and signature captured' })]);
+    await client.query(`INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details) VALUES ($1, 'student_photo_signature_captured', 'student', $2, '{}'::jsonb)`, [req.user.id, studentId]);
+    await client.query(`INSERT INTO notifications (user_id, application_id, message)
+      SELECT sp.user_id, $1, 'Your student ID is ready for pickup at UPRESS.' FROM student_profiles sp WHERE sp.id=$2`, [application.rows[0].id, studentId]);
+    await client.query('COMMIT'); res.json({ student_id: studentId, photo_file_id: photoId, signature_file_id: signatureId });
+  } catch (err) { await client.query('ROLLBACK'); console.error(err); res.status(500).json({ message: 'Could not save photo and signature.' }); }
+  finally { client.release(); }
+});
+
 router.patch('/students/:id/photo-schedule', requireAuth, async (req, res) => {
   if (!['admin', 'validator'].includes(req.user.role)) return res.status(403).json({ message: 'UPRESS staff access required' });
   const studentId = Number(req.params.id);
   const schedule = new Date(req.body?.scheduled_at);
   if (!Number.isInteger(studentId) || Number.isNaN(schedule.getTime()) || schedule <= new Date()) return res.status(400).json({ message: 'Choose a valid future photo appointment.' });
   try {
+    const { rows: rulesRows } = await pool.query('SELECT opens_at, closes_at, slot_minutes, max_students_per_slot FROM upress_schedule_rules WHERE id=1');
+    const rules = rulesRows[0] || { opens_at: '08:00', closes_at: '17:00', slot_minutes: 15, max_students_per_slot: 10 };
+    const openMinute = Number(String(rules.opens_at).slice(0, 2)) * 60 + Number(String(rules.opens_at).slice(3, 5));
+    const closeMinute = Number(String(rules.closes_at).slice(0, 2)) * 60 + Number(String(rules.closes_at).slice(3, 5));
+    const local = await pool.query(`SELECT EXTRACT(DOW FROM ($1::timestamptz AT TIME ZONE 'Asia/Manila'))::int AS weekday, TO_CHAR($1::timestamptz AT TIME ZONE 'Asia/Manila', 'HH24:MI') AS time, (EXTRACT(HOUR FROM $1::timestamptz AT TIME ZONE 'Asia/Manila') * 60 + EXTRACT(MINUTE FROM $1::timestamptz AT TIME ZONE 'Asia/Manila'))::int AS minute`, [schedule.toISOString()]);
+    const localTime = local.rows[0];
+    if (localTime.weekday === 0 || localTime.weekday === 6 || localTime.minute < openMinute || (localTime.minute - openMinute) % rules.slot_minutes !== 0 || localTime.minute + rules.slot_minutes > closeMinute) {
+      return res.status(400).json({ message: `Choose a weekday appointment during ${String(rules.opens_at).slice(0, 5)}–${String(rules.closes_at).slice(0, 5)} on a ${rules.slot_minutes}-minute slot.` });
+    }
+    const occupied = await pool.query(`SELECT COUNT(*)::int AS count FROM student_profiles
+      WHERE photo_schedule_at IS NOT NULL AND id <> $1
+        AND (photo_schedule_at AT TIME ZONE 'Asia/Manila')::date = ($2::timestamptz AT TIME ZONE 'Asia/Manila')::date
+        AND FLOOR((EXTRACT(HOUR FROM photo_schedule_at AT TIME ZONE 'Asia/Manila') * 60 + EXTRACT(MINUTE FROM photo_schedule_at AT TIME ZONE 'Asia/Manila') - $5) / $3) = FLOOR(($4::numeric - $5) / $3)`, [studentId, schedule.toISOString(), rules.slot_minutes, localTime.minute, openMinute]);
+    if (occupied.rows[0].count >= rules.max_students_per_slot) return res.status(409).json({ message: 'That UPRESS appointment slot is full. Choose another time.' });
     const result = await pool.query(`UPDATE student_profiles sp SET photo_schedule_at = $1, photo_details_confirmed_at = NOW()
       WHERE sp.id = $2 AND EXISTS (SELECT 1 FROM applications a WHERE a.student_id = sp.id AND a.type = 'New ID' AND a.status = 'processing')
       RETURNING sp.id, sp.photo_schedule_at`, [schedule.toISOString(), studentId]);
@@ -371,7 +481,7 @@ router.get('/users', requireAuth, async (req, res) => {
         const { rows } = await pool.query(`
             SELECT u.id, u.email, u.role, u.is_active, u.created_at,
                    sp.id AS student_profile_id, sp.student_number, sp.first_name, sp.middle_name, sp.last_name, sp.program, sp.year_level,
-                   ap.id AS admin_profile_id, ap.employee_no, ap.office
+                   ap.id AS admin_profile_id, ap.employee_no, ap.office, ap.full_name AS staff_full_name
             FROM users u
             LEFT JOIN student_profiles sp ON sp.user_id = u.id
             LEFT JOIN admin_profiles ap   ON ap.user_id = u.id
@@ -395,6 +505,7 @@ router.get('/users', requireAuth, async (req, res) => {
                 id: r.admin_profile_id,
                 employee_no: r.employee_no,
                 office: r.office,
+                full_name: r.staff_full_name,
                 photo_url: '/assets/Arle.png',
             }
         })));

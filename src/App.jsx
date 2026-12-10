@@ -5,6 +5,8 @@ import PhotoGate from './components/PhotoGate';
 import { api } from './services/api';
 import './style/portal.css';
 import './style/photo-gate.css';
+import './style/upress-capture.css';
+import StaffSetup from './components/StaffSetup';
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -68,5 +70,5 @@ export default function App() {
   };
 
   if (!ready) return <div className="app-loading">Loading secure portal…</div>;
-  return user ? <><div inert={photoGate}><PortalDashboard user={user} onSignOut={signOut} /></div>{photoGate && <PhotoGate checking={checkingPhoto} error={photoError} onCheck={checkPhoto} onSignOut={signOut} />}</> : <AuthPortal onSignIn={signIn} />;
+  return user ? <><div inert={photoGate || user.setupRequired}><PortalDashboard user={user} onSignOut={signOut} /></div>{photoGate && <PhotoGate checking={checkingPhoto} error={photoError} onCheck={checkPhoto} onSignOut={signOut} />}{user.setupRequired && <StaffSetup user={user} onComplete={signIn} onSignOut={signOut} />}</> : <AuthPortal onSignIn={signIn} />;
 }

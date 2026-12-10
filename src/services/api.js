@@ -35,11 +35,11 @@ export const api = {
   return data;   // user object with role, profile and token
 },
 
-  async login(email, password) {
+  async login(identifier, password) {
     const res = await fetch(`${API_BASE}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ identifier, password }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.message || 'Login failed');
@@ -87,6 +87,17 @@ export const api = {
     return data;
   },
 
+  async setStudentSignature(id, file_id) {
+    const res = await fetch(`${API_BASE}/auth/students/${id}/signature`, { method: 'PATCH', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ file_id }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || 'Could not save student signature');
+    return data;
+  },
+
+  async saveStudentCapture(id, photo_file_id, signature_file_id) {
+    return apiJson(`/auth/students/${id}/capture`, 'POST', { photo_file_id, signature_file_id });
+  },
+
   async scheduleStudentPhoto(id, scheduled_at) {
     const res = await fetch(`${API_BASE}/auth/students/${id}/photo-schedule`, {
       method: 'PATCH', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ scheduled_at }),
@@ -97,7 +108,7 @@ export const api = {
   },
 
   async createValidator(data) {
-    const res = await fetch(`${API_BASE}/auth/staff`, {
+    const res = await fetch(`${API_BASE}/auth/staff/provision`, {
       method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(data),
     });
     const result = await res.json().catch(() => ({}));
@@ -320,12 +331,26 @@ export const api = {
     return result;
   },
 
+  async replaceMyCor(file_id) {
+    const res = await fetch(`${API_BASE}/auth/me/cor`, { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ file_id }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || 'Could not replace COR');
+    return data;
+  },
+
   // Assurance, reassurance and access-control module
   async getFacilities() {
     const res = await fetch(`${API_BASE}/facilities`, { headers: authHeaders() });
     const data = await res.json().catch(() => []);
     return Array.isArray(data) ? data : [];
   },
+  async getScheduleRules() {
+    const res = await fetch(`${API_BASE}/schedule/rules`, { headers: authHeaders() });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || 'Unable to load schedule rules');
+    return data;
+  },
+  async updateScheduleRules(payload) { return apiJson('/schedule/rules', 'PATCH', payload); },
   async createFacility(payload) { return apiJson('/facilities', 'POST', payload); },
   async updateFacility(id, payload) { return apiJson(`/facilities/${id}`, 'PATCH', payload); },
   async deactivateFacility(id) { return apiJson(`/facilities/${id}`, 'DELETE'); },

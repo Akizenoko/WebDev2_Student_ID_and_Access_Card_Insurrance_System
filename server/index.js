@@ -13,6 +13,7 @@ import notificationRoutes from './routes/notifications.js';
 import facilityRoutes from './routes/facilities.js';
 import accessRoutes from './routes/access.js';
 import revalidationRoutes from './routes/revalidation.js';
+import scheduleRoutes from './routes/schedule.js';
 import { ensureAccessSchema } from './db/accessSchema.js';
 import 'dotenv/config';
 import { requireAuth } from './middleware/auth.js';
@@ -41,6 +42,7 @@ app.use('/api/files', requireAuth, filesRoutes);
 app.use('/api/facilities', requireAuth, facilityRoutes);
 app.use('/api/access', requireAuth, accessRoutes);
 app.use('/api/revalidation', requireAuth, revalidationRoutes);
+app.use('/api/schedule', requireAuth, scheduleRoutes);
 
 app.get('/api/health', async (req, res) => {
   const { configured: mailerConfigured, mode: mailerMode } = getMailerConfig();
