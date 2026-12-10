@@ -48,6 +48,7 @@ ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS guardian_name VARCHAR(150)
 ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS guardian_phone VARCHAR(40);
 ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS signature_file_id INT REFERENCES uploaded_files(id);
 ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS photo_schedule_at TIMESTAMPTZ;
+ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS photo_details_confirmed_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS applications (
   id SERIAL PRIMARY KEY,
