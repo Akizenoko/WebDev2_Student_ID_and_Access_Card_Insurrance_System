@@ -72,6 +72,7 @@ function SignInPage({ onLoginSuccess, onSwitchToLogin }) {
 
     } catch (err) {
       setError(err.message || 'Registration failed');
+    } finally {
       setLoading(false);
     }
   };
