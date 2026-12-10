@@ -29,3 +29,9 @@ Web portal for student ID applications, validation, card handover, and campus ac
 - The RFID reader interface expects a reader that types the card UID into the focused field.
 
 See [database/README.md](database/README.md) for database setup, role permissions, detailed lifecycle rules, and manual QA steps.
+
+## Email delivery
+
+Registration OTP email uses Brevo when `BREVO_API_KEY` and `EMAIL_USER` are set. Otherwise it uses Gmail with `EMAIL_USER` and a Google app password in `EMAIL_APP_PASSWORD`. Deployments that block Gmail SMTP can use a transactional provider by setting `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, and `SMTP_PASSWORD`; generic SMTP is selected when `SMTP_HOST` is set. `EMAIL_USER` is the sender address for Brevo, while SMTP uses `SMTP_USER` as the sender.
+
+For a presentation, set `ALLOW_OTP_FALLBACK=true` in the server environment and restart the server. The fallback is used only if OTP email delivery fails; only then does the API return `emailFallback: true` and `devOtp`, which the verification screen labels as an emergency code. When email delivery succeeds, the OTP is sent by email and is never returned to or shown in the browser. Leave the flag `false` outside the demo.

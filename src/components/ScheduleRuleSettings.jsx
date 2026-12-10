@@ -1,0 +1,12 @@
+import { useEffect, useState } from 'react';
+import { api } from '../services/api';
+
+export default function ScheduleRuleSettings() {
+  const [rules, setRules] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  useEffect(() => { api.getScheduleRules().then(data => setRules({ opens_at: String(data.opens_at).slice(0, 5), closes_at: String(data.closes_at).slice(0, 5), slot_minutes: data.slot_minutes, max_students_per_slot: data.max_students_per_slot })).catch(error => setMessage(error.message)); }, []);
+  const update = event => setRules(current => ({ ...current, [event.target.name]: event.target.type === 'number' ? Number(event.target.value) : event.target.value }));
+  const save = async event => { event.preventDefault(); setBusy(true); setMessage(''); try { const result = await api.updateScheduleRules(rules); setRules({ opens_at: String(result.opens_at).slice(0, 5), closes_at: String(result.closes_at).slice(0, 5), slot_minutes: result.slot_minutes, max_students_per_slot: result.max_students_per_slot }); setMessage('UPRESS schedule rules saved.'); } catch (error) { setMessage(error.message); } finally { setBusy(false); } };
+  return <form className="surface module-form" onSubmit={save}><h3>UPRESS schedule rules</h3><p className="muted">Appointments are available on weekdays, within these hours, and capped per slot.</p>{message && <p className={message.includes('saved') ? 'portal-notice' : 'auth-error'}>{message}</p>}{rules ? <div className="split-fields"><label className="input-group"><span>Opens</span><input type="time" name="opens_at" value={rules.opens_at} onChange={update} required /></label><label className="input-group"><span>Closes</span><input type="time" name="closes_at" value={rules.closes_at} onChange={update} required /></label><label className="input-group"><span>Slot length (minutes)</span><input type="number" name="slot_minutes" min="5" max="180" value={rules.slot_minutes} onChange={update} required /></label><label className="input-group"><span>Maximum students per slot</span><input type="number" name="max_students_per_slot" min="1" max="500" value={rules.max_students_per_slot} onChange={update} required /></label></div> : <p className="muted">Loading schedule rules…</p>}<button className="button button-primary" disabled={!rules || busy}>{busy ? 'Saving…' : 'Save schedule rules'}</button></form>;
+}

@@ -11,7 +11,7 @@ export async function requireAuth(req, res, next) {
 
     // look the user up in the DB so role and active status can't be faked
     const { rows } = await pool.query(
-      'SELECT id, role, is_active FROM users WHERE id = $1',
+      'SELECT id, role, is_active, must_change_password FROM users WHERE id = $1',
       [payload.id]
     );
     const user = rows[0];
@@ -23,7 +23,10 @@ export async function requireAuth(req, res, next) {
     const table = user.role === 'student' ? 'student_profiles' : 'admin_profiles';
     const p = await pool.query(`SELECT id FROM ${table} WHERE user_id = $1`, [user.id]);
 
-    req.user = { id: user.id, role: user.role, profileId: p.rows[0]?.id ?? null };
+    req.user = { id: user.id, role: user.role, profileId: p.rows[0]?.id ?? null, mustChangePassword: user.must_change_password };
+    if (user.must_change_password && !(req.path === '/me' || req.path === '/me/complete-setup')) {
+      return res.status(403).json({ message: 'Complete your account setup before continuing.', setupRequired: true });
+    }
     next();
   } catch {
     res.status(401).json({ message: 'Invalid or expired token' });

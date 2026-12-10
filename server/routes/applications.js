@@ -21,6 +21,7 @@ const FULL_APPLICATION_QUERY = `
     sp.cor_file_id,
     sp.year_level,
     sp.guardian_name,
+    sp.guardian_relationship,
     sp.guardian_phone,
     sp.signature_file_id,
     sp.photo_schedule_at,
@@ -41,7 +42,13 @@ const FULL_APPLICATION_QUERY = `
     c.valid_until,
     rr.id          AS reissuance_id,
     rr.reason,
+    rr.target_program,
+    rr.target_year_level,
+    rr.photo_choice,
     rr.fee_amount,
+    rr.payment_reference AS reissue_payment_reference,
+    rr.verification_status AS reissue_verification_status,
+    rr.verified_at AS reissue_verified_at,
     rr.original_card_id,
     rr.original_card_number,
     rr_proof.id AS reissuance_proof_id,
@@ -107,6 +114,7 @@ function shapeApplication(row) {
       } : null,
       year_level:     row.year_level,
       guardian_name:  row.guardian_name,
+      guardian_relationship: row.guardian_relationship,
       guardian_phone: row.guardian_phone,
       signature_file_id: row.signature_file_id,
       photo_schedule_at: row.photo_schedule_at,
@@ -133,7 +141,13 @@ function shapeApplication(row) {
     reissuance: row.reissuance_id ? {
       id:         row.reissuance_id,
       reason:     row.reason,
+      target_program: row.target_program,
+      target_year_level: row.target_year_level,
+      photo_choice: row.photo_choice,
       fee_amount: row.fee_amount,
+      payment_reference: row.reissue_payment_reference,
+      verification_status: row.reissue_verification_status,
+      verified_at: row.reissue_verified_at,
       original_card_id: row.original_card_id,
       original_card_number: row.original_card_number,
       original_card_type: row.original_card_type === 'Access Card' ? 'Access Card' : 'Student ID',
@@ -393,7 +407,7 @@ const ALLOWED_NEXT = {
 };
 
 router.patch('/:id/status', requireRole('admin', 'validator'), async (req, res) => {
-  const { status, remarks, rfid_uid } = req.body;
+  const { status, remarks, rfid_uid, old_card_surrendered } = req.body;
   const appId = Number(req.params.id);
 
   if (!Number.isInteger(appId)) {
@@ -416,6 +430,14 @@ router.patch('/:id/status', requireRole('admin', 'validator'), async (req, res) 
     }
     const oldStatus = appRes.rows[0].status;
 
+    // Photo capture may already move Processing applications to Ready. If a
+    // staff queue is stale and repeats that action, acknowledge it without
+    // duplicating status history or pickup notifications.
+    if (oldStatus === status && status === 'ready') {
+      await client.query('COMMIT');
+      return res.json({ id: appId, status: oldStatus, unchanged: true });
+    }
+
     if (!ALLOWED_NEXT[oldStatus]?.includes(status)) {
       await client.query('ROLLBACK');
       return res.status(409).json({ message: `Cannot move from ${oldStatus} to ${status}` });
@@ -431,6 +453,20 @@ router.patch('/:id/status', requireRole('admin', 'validator'), async (req, res) 
     if ((status === 'ready' || status === 'released') && !appRes.rows[0].photo_file_id) {
       await client.query('ROLLBACK');
       return res.status(409).json({ message: 'Capture an official UPRESS photo before marking this application ready' });
+    }
+    if (status === 'processing' && appRes.rows[0].type === 'Replacement') {
+      const report = await client.query(`SELECT reason, verification_status FROM reissuance_requests WHERE application_id=$1`, [appId]);
+      if (/lost|stolen|damaged|unreadable|wear|broken/i.test(report.rows[0]?.reason || '') && report.rows[0]?.verification_status !== 'verified') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ message: 'Verify the physical ID at the UPRESS counter, collect the ₱150 cash fee, and record its Official Receipt number before processing this replacement.' });
+      }
+    }
+    if (status === 'released' && appRes.rows[0].type === 'Replacement') {
+      const report = await client.query('SELECT reason FROM reissuance_requests WHERE application_id=$1', [appId]);
+      if (/damaged|unreadable|wear|broken/i.test(report.rows[0]?.reason || '') && old_card_surrendered !== true) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ message: 'Confirm that UPRESS collected the damaged physical ID before releasing its replacement.' });
+      }
     }
     if (['ready', 'released'].includes(status) && appRes.rows[0].type === 'New ID') {
       const signature = await client.query('SELECT signature_file_id FROM student_profiles WHERE id = $1', [appRes.rows[0].student_id]);
@@ -470,7 +506,28 @@ router.patch('/:id/status', requireRole('admin', 'validator'), async (req, res) 
     );
     await client.query(`INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
       VALUES ($1, 'application_status_changed', 'application', $2, $3)`,
-    [req.user.id, appId, JSON.stringify({ from: oldStatus, to: status, remarks: cleanRemarks })]);
+    [req.user.id, appId, JSON.stringify({ from: oldStatus, to: status, remarks: cleanRemarks, rfid_uid: status === 'released' ? uid : null, old_card_surrendered: status === 'released' && Boolean(old_card_surrendered) })]);
+
+    if (status === 'processing' && ['submitted', 'needs_correction'].includes(oldStatus)) {
+      const shiftResult = await client.query(`SELECT rr.id, rr.original_card_id, rr.target_program, rr.target_year_level,
+          rr.shift_cor_file_id, rr.reason, sp.program AS current_program
+        FROM reissuance_requests rr JOIN student_profiles sp ON sp.id=$2
+        WHERE rr.application_id=$1 AND rr.reason ILIKE '%ladderization%' FOR UPDATE`, [appId, appRes.rows[0].student_id]);
+      const shift = shiftResult.rows[0];
+      if (shift) {
+        if (!shift.shift_cor_file_id || !shift.target_program || shift.target_year_level !== '3rd Year') {
+          await client.query('ROLLBACK');
+          return res.status(409).json({ message: 'A valid ladderization COR and target program are required before approval.' });
+        }
+        await client.query('UPDATE student_profiles SET program=$1, year_level=$2 WHERE id=$3', [shift.target_program, shift.target_year_level, appRes.rows[0].student_id]);
+        if (shift.original_card_id) {
+          await retireCardCredential(client, shift.original_card_id, req.user.id, 'ACT card retired after verified program ladderization');
+          await client.query("UPDATE cards SET status='replaced' WHERE id=$1", [shift.original_card_id]);
+        }
+        await client.query(`INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+          VALUES ($1, 'student_program_updated', 'student', $2, $3::jsonb)`, [req.user.id, appRes.rows[0].student_id, JSON.stringify({ from: shift.current_program, to: shift.target_program, year_level: shift.target_year_level, application_id: appId })]);
+      }
+    }
 
     // release = handover = card goes live
     if (status === 'released') {
@@ -490,7 +547,7 @@ router.patch('/:id/status', requireRole('admin', 'validator'), async (req, res) 
             'SELECT original_card_id, reason FROM reissuance_requests WHERE application_id = $1 FOR UPDATE', [appId]);
           const origId = rr.rows[0]?.original_card_id;
           if (origId) {
-            const physical = /lost|stolen/i.test(rr.rows[0].reason) ? 'lost' : 'damaged';
+            const physical = /program shift|ladderization/i.test(rr.rows[0].reason) ? 'replaced' : /lost|stolen/i.test(rr.rows[0].reason) ? 'lost' : 'damaged';
             await client.query('UPDATE cards SET status = $1 WHERE id = $2', [physical, origId]);
             oldIds = [origId];
           }
@@ -548,13 +605,18 @@ router.patch('/:id/status', requireRole('admin', 'validator'), async (req, res) 
       }
     }
 
-    if (status === 'processing' && oldStatus === 'submitted') {
+    if (status === 'processing' && ['submitted', 'needs_correction'].includes(oldStatus)) {
       const recipient = await client.query(
         `SELECT sp.user_id FROM applications a JOIN student_profiles sp ON sp.id = a.student_id WHERE a.id = $1`, [appId]
       );
+      const request = await client.query('SELECT reason, target_program, photo_choice FROM reissuance_requests WHERE application_id=$1', [appId]);
+      const shift = request.rows[0]?.target_program;
+      const message = shift
+        ? `Your ${request.rows[0].reason} COR was verified. Your program is now ${shift}, 3rd Year. ${request.rows[0].photo_choice === 'old' ? 'Your replacement card is being prepared using your saved photo and signature.' : 'Please wait for UPRESS to schedule your new photo and signature.'}`
+        : 'Your registration details are approved. UPRESS will schedule your ID photo appointment.';
       if (recipient.rows[0]) await client.query(
         `INSERT INTO notifications (user_id, application_id, message) VALUES ($1, $2, $3)`,
-        [recipient.rows[0].user_id, appId, 'Your registration details are approved. UPRESS will schedule your ID photo appointment.']
+        [recipient.rows[0].user_id, appId, message]
       );
     }
 
@@ -563,11 +625,17 @@ router.patch('/:id/status', requireRole('admin', 'validator'), async (req, res) 
         `SELECT sp.user_id FROM applications a JOIN student_profiles sp ON sp.id = a.student_id WHERE a.id = $1`, [appId]
       );
       if (recipient.rows[0]) {
+        const request = await client.query('SELECT reason, target_program FROM reissuance_requests WHERE application_id=$1', [appId]);
+        const reissue = request.rows[0];
+        const readyMessage = reissue?.target_program
+          ? `Your replacement ID showing ${reissue.target_program}, 3rd Year, is ready. Claim it at UPRESS and surrender your old ACT card.`
+          : /lost|stolen|damaged|unreadable|wear|broken/i.test(reissue?.reason || '')
+            ? `Your replacement ID is ready for pickup at UPRESS.${cleanRemarks ? ` Staff note: ${cleanRemarks}` : ''}`
+            : `Ready for Pickup: your university ID is available at the registrar.${cleanRemarks ? ` Staff note: ${cleanRemarks}` : ''}`;
         await client.query(
           `INSERT INTO notifications (user_id, application_id, message)
            VALUES ($1, $2, $3)`,
-          [recipient.rows[0].user_id, appId,
-            `Ready for Pickup: your university ID is available at the registrar.${cleanRemarks ? ` Staff note: ${cleanRemarks}` : ''}`]
+          [recipient.rows[0].user_id, appId, readyMessage]
         );
       }
     }

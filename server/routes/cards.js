@@ -66,7 +66,7 @@ router.get('/', async (req, res) => {
       `SELECT
          c.*,
          sp.student_number, sp.first_name, sp.middle_name, sp.last_name, sp.program, sp.year_level,
-         sp.college, sp.guardian_name, sp.guardian_phone,
+         sp.college, sp.guardian_name, sp.guardian_phone, sp.guardian_relationship,
          a.application_no, a.type AS application_type,
          CASE
            WHEN a.type = 'Access Card' THEN 'Access Card'
@@ -111,6 +111,7 @@ router.get('/', async (req, res) => {
         year_level:     r.year_level,
         guardian_name:  r.guardian_name,
         guardian_phone: r.guardian_phone,
+        guardian_relationship: r.guardian_relationship,
         signature_url:  r.signature_storage_path,
       },
       application: r.application_no ? {

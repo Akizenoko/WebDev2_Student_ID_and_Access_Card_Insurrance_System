@@ -3,7 +3,7 @@
 
 CREATE TABLE IF NOT EXISTS users (
   id SERIAL PRIMARY KEY,
-  email VARCHAR(255) UNIQUE NOT NULL,
+  email VARCHAR(255) UNIQUE,
   password_hash TEXT NOT NULL,
   role VARCHAR(10) NOT NULL CHECK (role IN ('student', 'admin')),
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
@@ -46,9 +46,13 @@ ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS cor_file_id INT REFERENCES
 ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS photo_file_id INT REFERENCES uploaded_files(id);
 ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS guardian_name VARCHAR(150);
 ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS guardian_phone VARCHAR(40);
+ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS guardian_relationship VARCHAR(80);
 ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS signature_file_id INT REFERENCES uploaded_files(id);
 ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS photo_schedule_at TIMESTAMPTZ;
 ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS photo_details_confirmed_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users ALTER COLUMN email DROP NOT NULL;
+ALTER TABLE admin_profiles ADD COLUMN IF NOT EXISTS full_name VARCHAR(180);
 
 CREATE TABLE IF NOT EXISTS applications (
   id SERIAL PRIMARY KEY,
@@ -208,6 +212,18 @@ CREATE TABLE IF NOT EXISTS facilities (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS upress_schedule_rules (
+  id SMALLINT PRIMARY KEY CHECK (id = 1),
+  opens_at TIME NOT NULL DEFAULT '08:00',
+  closes_at TIME NOT NULL DEFAULT '17:00',
+  slot_minutes INT NOT NULL DEFAULT 15 CHECK (slot_minutes BETWEEN 5 AND 180),
+  max_students_per_slot INT NOT NULL DEFAULT 10 CHECK (max_students_per_slot BETWEEN 1 AND 500),
+  updated_by INT REFERENCES users(id) ON DELETE SET NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK (closes_at > opens_at)
+);
+INSERT INTO upress_schedule_rules (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
 -- A small default set keeps the simulated access desk usable out of the box.
 INSERT INTO facilities (name, code, location, description) VALUES
   ('Main Gate', 'GATE-MAIN', 'Main entrance', 'Campus entrance control'),
@@ -266,6 +282,14 @@ ALTER TABLE reissuance_requests ADD COLUMN IF NOT EXISTS verification_status VAR
 ALTER TABLE reissuance_requests ADD COLUMN IF NOT EXISTS verified_by INT REFERENCES users(id) ON DELETE SET NULL;
 ALTER TABLE reissuance_requests ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
 ALTER TABLE reissuance_requests ADD COLUMN IF NOT EXISTS verification_remarks TEXT;
+ALTER TABLE reissuance_requests ADD COLUMN IF NOT EXISTS target_program VARCHAR(120);
+ALTER TABLE reissuance_requests ADD COLUMN IF NOT EXISTS target_year_level VARCHAR(30);
+ALTER TABLE reissuance_requests ADD COLUMN IF NOT EXISTS shift_cor_file_id INT REFERENCES uploaded_files(id);
+ALTER TABLE reissuance_requests ADD COLUMN IF NOT EXISTS photo_choice VARCHAR(10) NOT NULL DEFAULT 'new'
+  CHECK (photo_choice IN ('old', 'new'));
+CREATE UNIQUE INDEX IF NOT EXISTS reissuance_official_receipt_unique
+  ON reissuance_requests (UPPER(BTRIM(payment_reference)))
+  WHERE payment_reference IS NOT NULL AND LEFT(UPPER(BTRIM(payment_reference)), 3) = 'OR-';
 
 -- Semester reassurance / revalidation records.
 CREATE TABLE IF NOT EXISTS revalidations (
