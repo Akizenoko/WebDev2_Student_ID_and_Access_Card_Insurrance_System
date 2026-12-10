@@ -2,7 +2,7 @@
 .credential-card {
   display: flex;
   flex-direction: column;
-  aspect-ratio: 1.586;
+  min-height: 302px;
 }
 
 .credential-main {
@@ -10,7 +10,7 @@
 }
 
 .credential-card.id-portrait {
-  aspect-ratio: 0.63;
+  min-height: 520px;
 }
 
 .id-portrait .credential-main {
