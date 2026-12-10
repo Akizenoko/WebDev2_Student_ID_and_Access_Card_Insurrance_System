@@ -33,3 +33,5 @@ See [database/README.md](database/README.md) for database setup, role permission
 ## Email delivery
 
 Registration OTP email uses Brevo when `BREVO_API_KEY` and `EMAIL_USER` are set. Otherwise it uses Gmail with `EMAIL_USER` and a Google app password in `EMAIL_APP_PASSWORD`. Deployments that block Gmail SMTP can use a transactional provider by setting `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, and `SMTP_PASSWORD`; generic SMTP is selected when `SMTP_HOST` is set. `EMAIL_USER` is the sender address for Brevo, while SMTP uses `SMTP_USER` as the sender.
+
+For a local presentation only, set `DEMO_OTP_FALLBACK=true` in `.env` and restart the server. If email delivery fails, the OTP screen will display a temporary emergency code with a **Use this code** button; registration still uses the same six-digit OTP verification and expiration flow. This fallback is disabled in production even if the variable is set. Leave it `false` outside local demos.

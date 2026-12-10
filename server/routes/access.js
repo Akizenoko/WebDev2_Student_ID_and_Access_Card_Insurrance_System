@@ -8,6 +8,11 @@ function today() {
   return new Date().toISOString().slice(0, 10);
 }
 
+function dateOnly(value) {
+  if (!value) return null;
+  return value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
+}
+
 // POST /api/access/check — simulated card scan used for the prototype.
 router.post('/check', requireRole('admin', 'validator'), async (req, res) => {
   const rfidUid = typeof req.body.rfid_uid === 'string' ? req.body.rfid_uid.trim().toUpperCase() : '';
@@ -54,7 +59,7 @@ router.post('/check', requireRole('admin', 'validator'), async (req, res) => {
       reason = `ID record is ${card.status}`;
     } else if (card.access_status !== 'active') {
       reason = `Access card is ${card.access_status}`;
-    } else if (card.valid_until && card.valid_until < today()) {
+    } else if (dateOnly(card.valid_until) && dateOnly(card.valid_until) < today()) {
       reason = 'Credential validity period has ended';
     } else {
       const permission = await pool.query(`

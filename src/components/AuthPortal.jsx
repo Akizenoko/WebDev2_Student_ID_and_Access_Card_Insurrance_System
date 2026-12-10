@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ArrowLeft, ArrowRight, CheckCircle2, Eye, EyeOff, Mail, ShieldCheck } from 'lucide-react';
 import { api } from '../services/api';
 import wmsuLogo from '../assets/wmsulogo.png';
+import '../style/otp-fallback.css';
 
 const programsByCollege = {
   'College of Computing Studies': ['BS Computer Science', 'BS Information Technology', 'ACTNT', 'ACTAD'],
@@ -45,7 +46,7 @@ export default function AuthPortal({ onSignIn }) {
     setBusy(true);
     try {
       const result = await api.register(form);
-      setOtp({ challenge: result.challenge, email: result.email, code: '' });
+      setOtp({ challenge: result.challenge, email: result.email, code: '', deliveryMode: result.deliveryMode, fallbackCode: result.fallbackCode });
       setView('otp');
     } catch (error) {
       setMessage(error.message);
@@ -64,7 +65,15 @@ export default function AuthPortal({ onSignIn }) {
     {passwordMismatch && <div className="auth-error" id="password-mismatch" role="alert">Passwords do not match. Re-enter your password.</div>}
     <label className="input-group"><span>Current COR <em>PNG or JPEG, max. 2 MB</em></span><input className="file-input" type="file" accept="image/png,image/jpeg" onChange={chooseCor} required /><small>{form.cor_image ? 'COR document attached' : 'Attach your current Certificate of Registration'}</small></label><button className="button button-primary" disabled={busy || !form.cor_image}>{busy ? 'Please wait…' : <>Create account <ArrowRight size={17} /></>}</button></form>}<button className="auth-switch" type="button" onClick={() => { setView(view === 'login' ? 'register' : 'login'); setMessage(''); }}>{view === 'login' ? 'New student? Create an account' : 'Already registered? Sign in'}</button></>}</div></section></main>;
 }
-function OtpForm({ otp, setOtp, busy, message, onSubmit, onBack }) { return <><button className="back-button" type="button" onClick={onBack}><ArrowLeft size={16} /> Back to registration</button><div className="auth-heading"><div className="verification-icon"><Mail size={26} /></div><p className="kicker">EMAIL VERIFICATION</p><h2>Check your inbox</h2><p>We sent a six digit code to <strong>{otp.email}</strong> to finish creating your account.</p></div>{message && <div className="auth-error" role="alert">{message}</div>}<form className="auth-form" onSubmit={onSubmit}><label className="input-group"><span>Verification code</span><input className="otp-input" inputMode="numeric" autoComplete="one-time-code" maxLength="6" value={otp.code} onChange={event => setOtp({ ...otp, code: event.target.value.replace(/\D/g, '') })} placeholder="000000" autoFocus required /></label><button className="button button-primary" disabled={busy || otp.code.length !== 6}>{busy ? 'Verifying…' : <><ShieldCheck size={17} /> Verify and continue</>}</button></form></> }
+function OtpForm({ otp, setOtp, busy, message, onSubmit, onBack }) {
+  return <>
+    <button className="back-button" type="button" onClick={onBack}><ArrowLeft size={16} /> Back to registration</button>
+    <div className="auth-heading"><div className="verification-icon"><Mail size={26} /></div><p className="kicker">EMAIL VERIFICATION</p><h2>Check your inbox</h2><p>We sent a six digit code to <strong>{otp.email}</strong> to finish creating your account.</p></div>
+    {otp.deliveryMode === 'demo-fallback' && otp.fallbackCode && <div role="status" className="otp-demo-fallback"><strong>Emergency demo code</strong><p>Email delivery is unavailable. Use this temporary code to continue this demo registration.</p><code>{otp.fallbackCode}</code><button className="button button-secondary" type="button" onClick={() => setOtp({ ...otp, code: otp.fallbackCode })}>Use this code</button></div>}
+    {message && <div className="auth-error" role="alert">{message}</div>}
+    <form className="auth-form" onSubmit={onSubmit}><label className="input-group"><span>Verification code</span><input className="otp-input" inputMode="numeric" autoComplete="one-time-code" maxLength="6" value={otp.code} onChange={event => setOtp({ ...otp, code: event.target.value.replace(/\D/g, '') })} placeholder="000000" autoFocus required /></label><button className="button button-primary" disabled={busy || otp.code.length !== 6}>{busy ? 'Verifying…' : <><ShieldCheck size={17} /> Verify and continue</>}</button></form>
+  </>;
+}
 function Input({ label, ...props }) { return <label className="input-group"><span>{label}</span><input {...props} /></label>; }
 function Select({ label, options, placeholder, ...props }) { return <label className="input-group"><span>{label}</span><select {...props}>{placeholder && <option value="">{placeholder}</option>}{options.map(option => <option value={option} key={option}>{option}</option>)}</select></label>; }
 function Password({ value, onChange, show, setShow, autoComplete = 'current-password' }) { return <label className="input-group"><span>Password <em>At least 8 characters</em></span><div className="password-field"><input name="password" type={show ? 'text' : 'password'} value={value} onChange={onChange} autoComplete={autoComplete} required minLength="8" /><button type="button" onClick={() => setShow(!show)} aria-label={show ? 'Hide password' : 'Show password'}>{show ? <EyeOff size={17} /> : <Eye size={17} />}</button></div></label>; }

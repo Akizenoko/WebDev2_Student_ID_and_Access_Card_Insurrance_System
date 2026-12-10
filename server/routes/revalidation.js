@@ -105,9 +105,16 @@ router.patch('/:id/review', requireRole('admin', 'validator'), async (req, res) 
 
     if (status === 'verified') {
       await client.query(`
-        UPDATE cards SET validated_semester = $2, validated_at = NOW(),
+        UPDATE cards SET status = 'active', access_status = 'active',
+          validated_semester = $2, validated_at = NOW(),
           valid_until = CURRENT_DATE + INTERVAL '5 months'
-        WHERE student_id = $1 AND status IN ('active','issued')`, [record.student_id, record.semester]);
+        WHERE student_id = $1 AND status IN ('active','issued','expired')
+          AND access_status IN ('active','inactive')`, [record.student_id, record.semester]);
+      await client.query(`
+        UPDATE card_permissions cp SET valid_until = CURRENT_DATE + INTERVAL '5 months'
+        FROM cards c
+        WHERE cp.card_id = c.id AND c.student_id = $1
+          AND c.status IN ('active','issued') AND cp.is_active = TRUE`, [record.student_id]);
     } else if (status === 'ineligible') {
       const cards = await client.query(
         `SELECT id, access_status FROM cards WHERE student_id = $1 AND status IN ('active','issued')`, [record.student_id]);
