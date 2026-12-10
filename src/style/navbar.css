@@ -66,6 +66,8 @@
 .profile img{
     border: 2px solid white;
     height: 60px;
+    width: 60px;
+    object-fit: cover;
     border-radius: 100%;
 }
 
@@ -76,3 +78,4 @@
     align-content: center;
     gap: 20px;
 }
+
