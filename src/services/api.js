@@ -57,6 +57,28 @@ export const api = {
     return result;
   },
 
+  async requestPasswordReset(identifier) {
+    const res = await fetch(`${API_BASE}/auth/forgot-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier }),
+    });
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(result.message || 'Could not send reset code');
+    return result;
+  },
+
+  async resetPassword(payload) {
+    const res = await fetch(`${API_BASE}/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(result.message || 'Could not reset password');
+    return result;
+  },
+
   async getUsers() {
     const res = await fetch(`${API_BASE}/auth/users`, {
       headers: authHeaders(),

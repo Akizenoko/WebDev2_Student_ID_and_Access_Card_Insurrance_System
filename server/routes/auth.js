@@ -625,6 +625,157 @@ router.delete('/users/:id', requireAuth, async (req, res) => {
   }
 });
 
+router.post('/forgot-password', async (req, res) => {
+  try {
+    const raw = req.body?.identifier ?? req.body?.email;
+    const loginId = typeof raw === 'string' ? raw.trim() : '';
+    if (!loginId) {
+      return res.status(400).json({ message: 'Enter your registered email or employee number' });
+    }
+
+    const { rows } = await pool.query(
+      `SELECT u.id, u.email, u.role, u.is_active
+       FROM users u LEFT JOIN admin_profiles ap ON ap.user_id = u.id
+       WHERE LOWER(u.email) = LOWER($1) OR UPPER(ap.employee_no) = UPPER($1)
+       ORDER BY CASE WHEN LOWER(u.email) = LOWER($1) THEN 0 ELSE 1 END LIMIT 1`,
+      [loginId]
+    );
+    const user = rows[0];
+    if (!user) {
+      return res.status(404).json({ message: 'No registered account matched that email or employee number' });
+    }
+    if (!user.is_active) {
+      return res.status(403).json({ message: 'Account is deactivated. Contact the administrator.' });
+    }
+    if (!user.email) {
+      return res.status(400).json({ message: 'This staff account has no email set yet. Sign in with your temporary password or contact the administrator.' });
+    }
+
+    const recent = await pool.query(
+      `SELECT 1 FROM email_otps
+       WHERE user_id = $1 AND used_at IS NULL AND created_at > NOW() - INTERVAL '30 seconds'
+       LIMIT 1`,
+      [user.id]
+    );
+    if (recent.rowCount) {
+      return res.status(429).json({ message: 'Please wait 30 seconds before requesting another verification code.' });
+    }
+
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    await pool.query('UPDATE email_otps SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL', [user.id]);
+    const inserted = await pool.query(
+      `INSERT INTO email_otps (user_id, code_hash, expires_at)
+       VALUES ($1, $2, NOW() + INTERVAL '5 minutes') RETURNING id`,
+      [user.id, await bcrypt.hash(code, 10)]
+    );
+
+    let emailFallback = false;
+    try {
+      await sendOtpEmail(user.email, code);
+    } catch (err) {
+      console.error('Password reset OTP email delivery failed:', err);
+      const allowOtpFallback = process.env.ALLOW_OTP_FALLBACK === 'true'
+        || (process.env.DEMO_OTP_FALLBACK === 'true' && process.env.NODE_ENV?.toLowerCase() !== 'production');
+      if (!allowOtpFallback) {
+        await pool.query('DELETE FROM email_otps WHERE id = $1', [inserted.rows[0].id]);
+        return res.status(503).json({ message: 'We could not send the verification email. Please try again.' });
+      }
+      emailFallback = true;
+    }
+
+    res.status(202).json({
+      challenge: jwt.sign({ uid: user.id, purpose: 'password_reset' }, otpSecret(), { expiresIn: '5m' }),
+      email: user.email.replace(/^(.).*(@.*)$/, '$1***$2'),
+      ...(emailFallback ? { emailFallback: true, devOtp: code } : {}),
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+router.post('/reset-password', async (req, res) => {
+  const { challenge, code, password, confirm_password } = req.body || {};
+  if (typeof challenge !== 'string' || typeof code !== 'string' || !/^\d{6}$/.test(code)) {
+    return res.status(400).json({ message: 'Enter the 6-digit verification code' });
+  }
+  if (typeof password !== 'string' || password.length < 8 || password.length > 72) {
+    return res.status(400).json({ message: 'New password must be 8–72 characters' });
+  }
+  if (password !== confirm_password) {
+    return res.status(400).json({ message: 'Passwords do not match' });
+  }
+
+  let payload;
+  try {
+    payload = jwt.verify(challenge, otpSecret());
+  } catch {
+    return res.status(401).json({ message: 'Reset session expired. Please request a new code.' });
+  }
+  if (payload.purpose !== 'password_reset' || !Number.isInteger(payload.uid)) {
+    return res.status(401).json({ message: 'Invalid reset request' });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const otpRes = await client.query(
+      `SELECT * FROM email_otps
+       WHERE user_id = $1 AND used_at IS NULL AND expires_at > NOW()
+       ORDER BY id DESC LIMIT 1 FOR UPDATE`,
+      [payload.uid]
+    );
+    const otp = otpRes.rows[0];
+    if (!otp) {
+      await client.query('ROLLBACK');
+      return res.status(401).json({ message: 'Code expired or already used. Please request a new code.' });
+    }
+    if (otp.attempts >= 5) {
+      await client.query('UPDATE email_otps SET used_at = NOW() WHERE id = $1', [otp.id]);
+      await client.query('COMMIT');
+      return res.status(429).json({ message: 'Too many attempts. Please request a new code.' });
+    }
+    if (!(await bcrypt.compare(code, otp.code_hash))) {
+      await client.query('UPDATE email_otps SET attempts = attempts + 1 WHERE id = $1', [otp.id]);
+      await client.query('COMMIT');
+      return res.status(401).json({ message: 'Incorrect verification code' });
+    }
+
+    const userRes = await client.query(
+      'SELECT id, email, role, is_active FROM users WHERE id = $1 FOR UPDATE',
+      [payload.uid]
+    );
+    const user = userRes.rows[0];
+    if (!user || !user.is_active) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ message: 'Account is deactivated' });
+    }
+
+    await client.query('UPDATE email_otps SET used_at = NOW() WHERE id = $1', [otp.id]);
+    const nextHash = await bcrypt.hash(password, 10);
+    await client.query(
+      `UPDATE users
+       SET password_hash = $1,
+           must_change_password = CASE WHEN email IS NOT NULL THEN FALSE ELSE must_change_password END
+       WHERE id = $2`,
+      [nextHash, user.id]
+    );
+    await client.query(
+      `INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+       VALUES ($1, 'password_reset', 'user', $1, $2::jsonb)`,
+      [user.id, JSON.stringify({ role: user.role })]
+    );
+    await client.query('COMMIT');
+    res.json({ ok: true, message: 'Password updated. Sign in with your new password.' });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error(err);
+    res.status(500).json({ message: 'Server error' });
+  } finally {
+    client.release();
+  }
+});
+
 router.get('/audit-logs', requireAuth, async (req, res) => {
   if (req.user.role !== 'admin') return res.status(403).json({ message: 'Admin access required' });
   try {

@@ -20,11 +20,14 @@ export default function AuthPortal({ onSignIn }) {
   const [view, setView] = useState('login');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [notice, setNotice] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [login, setLogin] = useState({ identifier: '', password: '' });
   const [form, setForm] = useState({ first_name: '', middle_name: '', last_name: '', student_number: '', college: '', program: '', year_level: '1st Year', guardian_first_name: '', guardian_middle_name: '', guardian_last_name: '', guardian_relationship: '', guardian_phone: '', email: '', password: '', cor_image: '' });
   const [confirmPassword, setConfirmPassword] = useState('');
   const [otp, setOtp] = useState({ challenge: '', email: '', code: '' });
+  const [resetId, setResetId] = useState('');
+  const [resetState, setResetState] = useState({ challenge: '', email: '', code: '', password: '', confirmPassword: '', emailFallback: false, devOtp: '' });
   const update = (setter, current) => event => setter({ ...current, [event.target.name]: event.target.value });
   const changeCollege = event => {
     const college = event.target.value;
@@ -32,9 +35,47 @@ export default function AuthPortal({ onSignIn }) {
     setForm(current => ({ ...current, college, program: options[0] || '' }));
   };
   const submitLogin = async event => {
-    event.preventDefault(); setBusy(true); setMessage('');
+    event.preventDefault(); setBusy(true); setMessage(''); setNotice('');
     try { onSignIn(await api.login(login.identifier, login.password)); }
     catch (error) { setMessage(error.message); }
+    finally { setBusy(false); }
+  };
+  const submitForgot = async event => {
+    event.preventDefault(); setBusy(true); setMessage(''); setNotice('');
+    try {
+      const result = await api.requestPasswordReset(resetId);
+      setResetState({
+        challenge: result.challenge,
+        email: result.email,
+        code: '',
+        password: '',
+        confirmPassword: '',
+        emailFallback: Boolean(result.emailFallback),
+        devOtp: result.devOtp || '',
+      });
+      setView('reset');
+    } catch (error) { setMessage(error.message); }
+    finally { setBusy(false); }
+  };
+  const submitReset = async event => {
+    event.preventDefault(); setMessage(''); setNotice('');
+    if (resetState.password !== resetState.confirmPassword) {
+      setMessage('Passwords do not match. Re-enter your new password.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await api.resetPassword({
+        challenge: resetState.challenge,
+        code: resetState.code,
+        password: resetState.password,
+        confirm_password: resetState.confirmPassword,
+      });
+      setLogin(current => ({ ...current, identifier: resetId.trim() || current.identifier, password: '' }));
+      setResetState({ challenge: '', email: '', code: '', password: '', confirmPassword: '', emailFallback: false, devOtp: '' });
+      setNotice(result.message || 'Password updated. Sign in with your new password.');
+      setView('login');
+    } catch (error) { setMessage(error.message); }
     finally { setBusy(false); }
   };
   const submitRegister = async registration => {
@@ -75,15 +116,24 @@ export default function AuthPortal({ onSignIn }) {
       <div className="auth-features"><span><CheckCircle2 /> Account and email verification</span><span><CheckCircle2 /> Live application updates</span><span><CheckCircle2 /> Secure card access requests</span></div>
     </aside>
     <section className="auth-content"><div className="auth-card">
-      {view === 'otp' ? <OtpForm otp={otp} setOtp={setOtp} busy={busy} message={message} onSubmit={submitOtp} onBack={() => { setView('register'); setMessage(''); }} /> : <>
+      {view === 'otp' ? <OtpForm otp={otp} setOtp={setOtp} busy={busy} message={message} onSubmit={submitOtp} onBack={() => { setView('register'); setMessage(''); }} />
+        : view === 'forgot' ? <ForgotPasswordForm identifier={resetId} setIdentifier={setResetId} busy={busy} message={message} onSubmit={submitForgot} onBack={() => { setView('login'); setMessage(''); }} />
+        : view === 'reset' ? <ResetPasswordForm state={resetState} setState={setResetState} showPassword={showPassword} setShowPassword={setShowPassword} busy={busy} message={message} onSubmit={submitReset} onBack={() => { setView('forgot'); setMessage(''); }} />
+        : <>
         <div className="auth-heading"><p className="kicker">{view === 'login' ? 'WELCOME' : 'NEW STUDENT ACCOUNT'}</p><h2>{view === 'login' ? 'Sign in to your portal' : 'Create your account'}</h2><p>{view === 'login' ? 'Use your registered email and password to continue.' : 'Use your @wmsu.edu.ph email, then verify it to create your account.'}</p></div>
+        {notice && view === 'login' && <div className="portal-notice" role="status" style={{ margin: '0 0 16px' }}><span>{notice}</span></div>}
         {message && <div className="auth-error" role="alert">{message}</div>}
-        {view === 'login' ? <form className="auth-form" onSubmit={submitLogin}>
-          <Input label="Email or employee number" name="identifier" type="text" value={login.identifier} onChange={update(setLogin, login)} autoComplete="username" required />
-          <Password value={login.password} onChange={update(setLogin, login)} show={showPassword} setShow={setShowPassword} />
-          <button className="button button-primary" disabled={busy}>{busy ? 'Signing in…' : <>Sign in <ArrowRight size={17} /></>}</button>
-        </form> : <RegistrationForm form={form} setForm={setForm} colleges={colleges} programsByCollege={programsByCollege} changeCollege={changeCollege} update={update} confirmPassword={confirmPassword} setConfirmPassword={setConfirmPassword} showPassword={showPassword} setShowPassword={setShowPassword} chooseCor={chooseCor} busy={busy} onSubmit={submitRegister} />}
-        <button className="auth-switch" type="button" onClick={() => { setView(view === 'login' ? 'register' : 'login'); setMessage(''); }}>{view === 'login' ? 'New student? Create an account' : 'Already registered? Sign in'}</button>
+        {view === 'login' ? <>
+          <form className="auth-form" onSubmit={submitLogin}>
+            <Input label="Email or employee number" name="identifier" type="text" value={login.identifier} onChange={update(setLogin, login)} autoComplete="username" required />
+            <Password value={login.password} onChange={update(setLogin, login)} show={showPassword} setShow={setShowPassword} />
+            <button className="button button-primary" disabled={busy}>{busy ? 'Signing in…' : <>Sign in <ArrowRight size={17} /></>}</button>
+          </form>
+          <div style={{ marginTop: '16px' }}>
+            <button className="text-button" type="button" onClick={() => { setResetId(login.identifier); setMessage(''); setNotice(''); setView('forgot'); }}>Forgot password?</button>
+          </div>
+        </> : <RegistrationForm form={form} setForm={setForm} colleges={colleges} programsByCollege={programsByCollege} changeCollege={changeCollege} update={update} confirmPassword={confirmPassword} setConfirmPassword={setConfirmPassword} showPassword={showPassword} setShowPassword={setShowPassword} chooseCor={chooseCor} busy={busy} onSubmit={submitRegister} />}
+        <button className="auth-switch" type="button" style={view === 'login' ? { marginTop: '14px' } : undefined} onClick={() => { setView(view === 'login' ? 'register' : 'login'); setMessage(''); setNotice(''); }}>{view === 'login' ? 'New student? Create an account' : 'Already registered? Sign in'}</button>
       </>}
     </div></section>
   </main>;
@@ -131,6 +181,36 @@ function OtpForm({ otp, setOtp, busy, message, onSubmit, onBack }) {
     {otp.emailFallback && otp.devOtp && <div role="status" className="otp-demo-fallback"><strong>Email service is temporarily unavailable.</strong><p>Emergency verification code: <code>{otp.devOtp}</code></p><button className="button button-secondary" type="button" onClick={() => setOtp({ ...otp, code: otp.devOtp })}>Use this code</button></div>}
     {message && <div className="auth-error" role="alert">{message}</div>}
     <form className="auth-form" onSubmit={onSubmit}><label className="input-group"><span>Verification code</span><input className="otp-input" inputMode="numeric" autoComplete="one-time-code" maxLength="6" value={otp.code} onChange={event => setOtp({ ...otp, code: event.target.value.replace(/\D/g, '') })} placeholder="000000" autoFocus required /></label><button className="button button-primary" disabled={busy || otp.code.length !== 6}>{busy ? 'Verifying…' : <><ShieldCheck size={17} /> Verify and continue</>}</button></form>
+  </>;
+}
+
+function ForgotPasswordForm({ identifier, setIdentifier, busy, message, onSubmit, onBack }) {
+  return <>
+    <button className="back-button" type="button" onClick={onBack}><ArrowLeft size={16} /> Back to sign in</button>
+    <div className="auth-heading"><p className="kicker">ACCOUNT RECOVERY</p><h2>Reset your password</h2><p>Enter your registered email or employee number to receive a 6-digit verification code.</p></div>
+    {message && <div className="auth-error" role="alert">{message}</div>}
+    <form className="auth-form" onSubmit={onSubmit}>
+      <Input label="Email or employee number" name="identifier" type="text" value={identifier} onChange={event => setIdentifier(event.target.value)} autoComplete="username" autoFocus required />
+      <button className="button button-primary" disabled={busy || !identifier.trim()}>{busy ? 'Sending code…' : <>Send verification code <ArrowRight size={17} /></>}</button>
+    </form>
+  </>;
+}
+
+function ResetPasswordForm({ state, setState, showPassword, setShowPassword, busy, message, onSubmit, onBack }) {
+  const [confirmationChecked, setConfirmationChecked] = useState(false);
+  const passwordMismatch = confirmationChecked && state.confirmPassword !== state.password;
+  return <>
+    <button className="back-button" type="button" onClick={onBack}><ArrowLeft size={16} /> Back</button>
+    <div className="auth-heading"><div className="verification-icon"><Mail size={26} /></div><p className="kicker">PASSWORD RESET</p><h2>Check your inbox</h2><p>We sent a six digit code to <strong>{state.email}</strong>. Enter it below with your new password.</p></div>
+    {state.emailFallback && state.devOtp && <div role="status" className="otp-demo-fallback"><strong>Email service is temporarily unavailable.</strong><p>Emergency verification code: <code>{state.devOtp}</code></p><button className="button button-secondary" type="button" onClick={() => setState({ ...state, code: state.devOtp })}>Use this code</button></div>}
+    {message && <div className="auth-error" role="alert">{message}</div>}
+    <form className="auth-form" onSubmit={onSubmit}>
+      <label className="input-group"><span>Verification code</span><input className="otp-input" inputMode="numeric" autoComplete="one-time-code" maxLength="6" value={state.code} onChange={event => setState({ ...state, code: event.target.value.replace(/\D/g, '') })} placeholder="000000" autoFocus required /></label>
+      <label className="input-group"><span>New password <em>At least 8 characters</em></span><div className="password-field"><input name="password" type={showPassword ? 'text' : 'password'} value={state.password} onChange={event => setState({ ...state, password: event.target.value })} autoComplete="new-password" required minLength="8" /><button type="button" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></div></label>
+      <Input label="Confirm new password" name="confirmPassword" type={showPassword ? 'text' : 'password'} autoComplete="new-password" required minLength="8" value={state.confirmPassword} onChange={event => setState({ ...state, confirmPassword: event.target.value })} onBlur={() => { if (state.confirmPassword) setConfirmationChecked(true); }} aria-invalid={passwordMismatch} aria-describedby={passwordMismatch ? 'reset-password-mismatch' : undefined} />
+      {passwordMismatch && <div className="auth-error" id="reset-password-mismatch" role="alert">Passwords do not match. Re-enter your new password.</div>}
+      <button className="button button-primary" disabled={busy || state.code.length !== 6 || state.password.length < 8 || passwordMismatch}>{busy ? 'Updating…' : <><ShieldCheck size={17} /> Reset password</>}</button>
+    </form>
   </>;
 }
 
